@@ -165,7 +165,7 @@ def inputParser(Path):
     global REDUCED_FACTOR
     global MAX_STEPS
     global MAX_STEP_SIZE
-    global BAGELMODEL 
+    global BAGELMODEL
     global ISONIOM
     global CHARGEANDMULTFORONIOM1
     global CHARGEANDMULTFORONIOM2
@@ -424,11 +424,13 @@ def readForceAndGeomForORCA(path):
             elif isGeom and (re.match("\\s*[0-9]+\\s*\\-*[0-9]+", l) is not None):
                 geomArr.extend(l.split()[1:])
     path = ''.join(splittedPath[:-1]) + '.log'
-    with open(path) as f: 
+    with open(path) as f:
     #the engrad file does not contain right TD-DFT energy for ORCA. Read it from .log
         for l in f.readlines():
-            if 'E(tot)' in l:
-                E = float(l.split('=')[1].strip().split()[0])
+            #if 'E(tot)' in l:
+            #    E = float(l.split('=')[1].strip().split()[0])
+            if 'FINAL SINGLE POINT ENERGY' in l:
+                E = float(l.split()[-1])
     geomArr = [float(i) * 0.52918 for i in geomArr]  # change Bohr to angstrom
     # ORCA outputs gradients. Here it is adapted to gaussian, which is the
     # force
@@ -503,7 +505,7 @@ def readGeomFromXyz(path):
                 tempElementArr.append(l.split()[0])
             elif l.strip().isdigit(): # update the geometry and elements for xyz trajectories
                 geomArr = []
-                tempElementArr = [] 
+                tempElementArr = []
     geomArr = [float(i) for i in geomArr]
     return [geomArr, tempElementArr]
 
@@ -736,7 +738,7 @@ def writeGjf(Geom, Header, Tail, Name):
     if ISONIOM:
         for i in range(NUM_ATOM):
             f.write('{ele}  {x:.8f}  {y:.8f}  {z:.8f}'.format(
-                ele=LIST_ELEMENT[i], x=float(Geom[0, i * 3]), y=float(Geom[0, i * 3 + 1]), z=float(Geom[0, i * 3 + 2])) 
+                ele=LIST_ELEMENT[i], x=float(Geom[0, i * 3]), y=float(Geom[0, i * 3 + 1]), z=float(Geom[0, i * 3 + 2]))
             + ' ' +ONIOMLAYERINFO[i])
             f.write('\n')
     else:
@@ -852,7 +854,7 @@ def getG(NStep, state1 = 0, state2 = 0):
     geomArr.extend(LAMBDAS)
     geomArr.extend(LAMBDA_DE)
     effiecient_g = numpy.array(effiecient_g)
-    return numpy.mat(geomArr), effiecient_g, E1, E2  
+    return numpy.mat(geomArr), effiecient_g, E1, E2
 
 def propagationBFGS(X0, Gk, Bk):
     global LAMBDAS
@@ -904,7 +906,7 @@ def propagationGDIIS(Xs, Gs, Hs):
     # XNew = XNew_prime - GNew_prime
     XNew = XNew_prime - (H_mean.I * numpy.mat(GNew_prime).T).flatten()
     # XNew = XNew_prime - (HNew_prime.I * numpy.mat(GNew_prime).T).flatten()
-    
+
     #LAMBDAS = XNew[0, NUM_ATOM * 3 - len(LAMBDAS) + 1:].tolist()[0]
     if len(LAMBDAS) != 0:
         LAMBDAS = XNew[0, -len(LAMBDAS) - len(LAMBDA_DE) : -len(LAMBDA_DE)].tolist()[0]
@@ -1013,7 +1015,7 @@ def GDIIS(Xs, Gs, Bs, nstep, Es, flag='gdiis', state1 = 0, state2 = 0, mult1 = 1
 def isConverged(E1, E2, X0, X1, G1):
     dE = E2 - E1
     if FIX_DE != 0:
-        dE = -dE - FIX_DE * 96485 / 4184 /627.51 
+        dE = -dE - FIX_DE * 96485 / 4184 /627.51
     print(numpy.linalg.norm(X0 - X1))
     rms = numpy.linalg.norm(X0 - X1) / math.sqrt(NUM_ATOM * 3)
     maxDis = 0

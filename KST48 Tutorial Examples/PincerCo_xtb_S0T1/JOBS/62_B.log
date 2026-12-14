@@ -1,0 +1,460 @@
+      -----------------------------------------------------------      
+     |                   =====================                   |     
+     |                           x T B                           |     
+     |                   =====================                   |     
+     |                         S. Grimme                         |     
+     |          Mulliken Center for Theoretical Chemistry        |     
+     |                    University of Bonn                     |     
+      -----------------------------------------------------------      
+
+   * xtb version 6.8.0 (4b8c987066c7e9bd0c2b727ce026fb9a581c273a) compiled by '@Linux' on 2026/11/05
+
+   xtb is free software: you can redistribute it and/or modify it under
+   the terms of the GNU Lesser General Public License as published by
+   the Free Software Foundation, either version 3 of the License, or
+   (at your option) any later version.
+   
+   xtb is distributed in the hope that it will be useful,
+   but WITHOUT ANY WARRANTY; without even the implied warranty of
+   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+   GNU Lesser General Public License for more details.
+   
+   Cite this work as:
+   * C. Bannwarth, E. Caldeweyher, S. Ehlert, A. Hansen, P. Pracht,
+     J. Seibert, S. Spicher, S. Grimme, WIREs Comput. Mol. Sci., 2021, 11,
+     e1493. DOI: 10.1002/wcms.1493
+   
+   for the xtb software:
+   * A. Katbashev, M. Stahn, T. Rose, V. Alizadeh, M. Friede, C. Plett,
+     P. Steinbach, S. Ehlert, J. Phys. Chem. A, 2025, 129, 2667-2682.
+     DOI: 10.1021/acs.jpca.4c08263
+   
+   for GFN2-xTB:
+   * C. Bannwarth, S. Ehlert and S. Grimme., J. Chem. Theory Comput., 2019,
+     15, 1652-1671. DOI: 10.1021/acs.jctc.8b01176
+   for GFN1-xTB:
+   * S. Grimme, C. Bannwarth, P. Shushkov, J. Chem. Theory Comput., 2017,
+     13, 1989-2009. DOI: 10.1021/acs.jctc.7b00118
+   for GFN0-xTB:
+   * P. Pracht, E. Caldeweyher, S. Ehlert, S. Grimme, ChemRxiv, 2019, preprint.
+     DOI: 10.26434/chemrxiv.8326202.v1
+   
+   for spGFNn-xTB (spin-polarization):
+   * H. Neugebauer, B. Bädorf, S. Ehlert, A. Hansen, S. Grimme,
+     J. Comput. Chem., 2023, 44, 2120-2129. DOI: 10.1002/jcc.27185
+   
+   for GFN-FF:
+   * S. Spicher and S. Grimme, Angew. Chem. Int. Ed., 2020, 59, 15665-15673.
+     DOI: 10.1002/anie.202004239
+   * T. Rose, M. Bursch, J.-M. Mewes, S. Grimme, Inorg. Chem., 2024, 63,
+     19364-19374. DOI: 10.1021/acs.inorgchem.4c03215
+   
+   for periodic GFN-FF (mcGFN-FF):
+   * S. Grimme and T. Rose, Z. Naturforsch. B, 2024, 79, 191-200.
+     DOI: 10.1515/znb-2023-0088
+   
+   for ALPB and GBSA implicit solvation:
+   * S. Ehlert, M. Stahn, S. Spicher, S. Grimme, J. Chem. Theory Comput.,
+     2021, 17, 4250-4261. DOI: 10.1021/acs.jctc.1c00471
+   
+   for CPCM-X implicit solvation:
+   * M. Stahn, S. Ehlert, S. Grimme, J. Phys. Chem. A,
+     2023, 127, 7036-7043. DOI: 10.1021/acs.jpca.3c04382
+   
+   for ddX implicit solvation:
+   * M. Nottoli, M. F. Herbst, A. Mikhalev, A. Jha, F. Lipparini, B. Stamm,
+     WIREs Comput. Mol. Sci., 2024, 14, e1726. DOI: 10.1002/wcms.1726
+   
+   for DFT-D4:
+   * E. Caldeweyher, C. Bannwarth and S. Grimme, J. Chem. Phys., 2017,
+     147, 034112. DOI: 10.1063/1.4993215
+   * E. Caldeweyher, S. Ehlert, A. Hansen, H. Neugebauer, S. Spicher,
+     C. Bannwarth and S. Grimme, J. Chem. Phys., 2019, 150, 154122.
+     DOI: 10.1063/1.5090222
+   * E. Caldeweyher, J.-M. Mewes, S. Ehlert and S. Grimme, Phys. Chem. Chem. Phys.
+     2020, 22, 8499-8512. DOI: 10.1039/D0CP00502A
+   * L. Wittmann, I. Gordiy, M. Friede, B. Helmich-Paris, S. Grimme,
+     A. Hansen and M. Bursch, Phys. Chem. Chem. Phys., 2024, 26, 21379-21394.
+     DOI: 10.1039/D4CP01514B
+   
+   for sTDA-xTB:
+   * S. Grimme and C. Bannwarth, J. Chem. Phys., 2016, 145, 054103.
+     DOI: 10.1063/1.4959605
+   
+   for FOD:
+   * S. Grimme and A. Hansen, Angew. Chem. Int. Ed., 2015, 54, 12308-12313.
+     DOI: 10.1002/anie.201501887
+   * C. A. Bauer, A. Hansen, S. Grimme, Chem. Eur. J., 2017, 23, 6150-6164.
+     DOI: 10.1002/chem.201604682
+   
+   in the mass-spec context:
+   * V. Asgeirsson, C. Bauer and S. Grimme, Chem. Sci., 2017, 8, 4879.
+     DOI: 10.1039/c7sc00601b
+   * J. Koopman and S. Grimme, ACS Omega 2019, 4, 12, 15120-15133.
+     DOI: 10.1021/acsomega.9b02011
+   * J. Koopman and S. Grimme, J. Am. Soc. Mass Spectrom., 2021, 32, 7, 1735-1751.
+     DOI: 10.1021/jasms.1c00098
+   * J. Gorges and S. Grimme, Phys. Chem. Chem. Phys., 2025, 27, 6899-6911.
+     DOI: 10.1039/D5CP00316D
+   
+   for metadynamics refer to:
+   * S. Grimme, J. Chem. Theory Comput., 2019, 15, 2847-2862
+     DOI: 10.1021/acs.jctc.9b00143
+   
+   for SPH calculations refer to:
+   * S. Spicher and S. Grimme, J. Chem. Theory Comput., 2021, 17, 1701-1714
+     DOI: 10.1021/acs.jctc.0c01306
+   
+   for ONIOM refer to:
+   * C. Plett, A. Katbashev, S. Ehlert, S. Grimme, M. Bursch,
+     Phys. Chem. Chem. Phys., 2023, 25, 17860-17868. DOI: 10.1039/D3CP02178E
+   
+   for DIPRO refer to:
+   * J. T. Kohn, N. Gildemeister, S. Grimme, D. Fazzi, A. Hansen,
+     J. Chem. Phys., 2023, 159, 144106. DOI: 10.1063/5.0167484
+   
+   for PTB refer to:
+   * S. Grimme, M. Mueller, A. Hansen, J. Chem. Phys., 2023, 158, 124111.
+     DOI: 10.1063/5.0137838
+   
+   for CEH refer to:
+   * M. Müller, T. Froitzheim, A. Hansen, S. Grimme, J. Phys. Chem. A, 2024,
+     128, 10723-10736. DOI: 10.1021/acs.jpca.4c06989
+   
+   for O1NumHess refer to:
+   * B. Wang, S. Luo, Z. Wang, W. Liu, J. Chem. Theory Comput., 2025, 21, 10893-10909.
+     DOI: 10.1021/acs.jctc.5c01354
+   
+   with help from (in alphabetical order)
+   P. Atkinson, T. Balduf, C. Bannwarth, F. Bohle, G. Brandenburg, E. Caldeweyher,
+   M. Checinski, S. Dohm, S. Ehlert, S. Ehrlich, M. Friede, T. Froitzheim,
+   I. Gerasimov, J. Gorges, C. Hölzer, A. Katbashev, J. Kohn, J. Koopman,
+   C. Lavigne, S. Lehtola, F. März, M. Müller, F. Musil, H. Neugebauer,
+   J. Pisarek, C. Plett, P. Pracht, F. Pultar, T. Rose, J. Seibert, L. M. Seidler,
+   C. E. Selzer, P. Shushkov, S. Spicher, M. Stahn, M. Steiner, T. Strunk,
+   J. Stückrath, and J. Unsleber
+   
+ * started run on 2026/12/14 at 05:53:21.896     
+   ID    Z sym.   atoms
+    1    6 c      1-6, 10-15, 17, 21-26, 28, 36, 40
+    2    1 h      7-9, 16, 18-20, 27, 29-31, 37-39, 41-43
+    3    7 n      32-35
+    4   27 co     44
+
+           -------------------------------------------------
+          |                Calculation Setup                |
+           -------------------------------------------------
+
+          program call               : /opt/xtb/bin/xtb 62_B.xyz --chrg 0 --uhf 2 --grad
+          coordinate file            : 62_B.xyz
+          omp threads                :                    56
+          random seed                :            1363897207
+
+
+           -------------------------------------------------
+          |                 G F N 2 - x T B                 |
+           -------------------------------------------------
+
+        Reference                      10.1021/acs.jctc.8b01176
+      * Hamiltonian:
+        H0-scaling (s, p, d)           1.850000    2.230000    2.230000
+        zeta-weighting                 0.500000
+      * Dispersion:
+        s8                             2.700000
+        a1                             0.520000
+        a2                             5.000000
+        s9                             5.000000
+      * Repulsion:
+        kExp                           1.500000    1.000000
+        rExp                           1.000000
+      * Coulomb:
+        alpha                          2.000000
+        third order                    shell-resolved
+        anisotropic                    true
+        a3                             3.000000
+        a5                             4.000000
+        cn-shift                       1.200000
+        cn-exp                         4.000000
+        max-rad                        5.000000
+
+q/qsh data taken from xtbrestart
+CAMM data taken from xtbrestart
+
+          ...................................................
+          :                      SETUP                      :
+          :.................................................:
+          :  # basis functions                 131          :
+          :  # atomic orbitals                 130          :
+          :  # shells                           72          :
+          :  # electrons                       134          :
+          :  max. iterations                   250          :
+          :  Hamiltonian                  GFN2-xTB          :
+          :  restarted?                       true          :
+          :  GBSA solvation                  false          :
+          :  PC potential                    false          :
+          :  electronic temp.          300.0000000     K    :
+          :  accuracy                    1.0000000          :
+          :  -> integral cutoff          0.2500000E+02      :
+          :  -> integral neglect         0.0000000E+00      :
+          :  -> SCF convergence          0.1000000E-05 Eh   :
+          :  -> wf. convergence          0.2000000E-04 e    :
+          :  Broyden damping             0.4000000          :
+          :  net charge                          0          :
+          :  unpaired electrons                  2          :
+          ...................................................
+
+ iter      E             dE          RMSdq      gap      omega  full diag
+   1    -72.2180012 -0.722180E+02  0.187E-01    0.99       0.0  T
+   2    -72.2181177 -0.116455E-03  0.135E-01    1.05       1.0  T
+   3    -72.2167011  0.141660E-02  0.714E-02    0.99       1.0  T
+   4    -72.2187322 -0.203115E-02  0.134E-02    1.00       1.0  T
+   5    -72.2187950 -0.627459E-04  0.662E-03    1.02       1.0  T
+   6    -72.2187997 -0.474290E-05  0.255E-03    1.02       1.8  T
+   7    -72.2188010 -0.126820E-05  0.781E-04    1.02       5.9  T
+   8    -72.2188012 -0.216005E-06  0.361E-04    1.02      12.8  T
+   9    -72.2188012 -0.327883E-08  0.164E-04    1.02       0.0  T
+
+   *** convergence criteria satisfied after 9 iterations ***
+
+         #    Occupation            Energy/Eh            Energy/eV
+      -------------------------------------------------------------
+         1        2.0000           -0.6830275             -18.5861
+       ...           ...                  ...                  ...
+        62        2.0000           -0.3595728              -9.7845
+        63        2.0000           -0.3468328              -9.4378
+        64        2.0000           -0.3137443              -8.5374
+        65        2.0000           -0.3095236              -8.4226
+        66        2.0000           -0.3092398              -8.4148
+        67        1.0000           -0.2826612              -7.6916
+        68        1.0000           -0.2802070              -7.6248 (HOMO)
+        69                         -0.2427815              -6.6064 (LUMO)
+        70                         -0.2311326              -6.2894
+        71                         -0.2163202              -5.8864
+        72                         -0.2125395              -5.7835
+        73                         -0.2002156              -5.4481
+       ...                                ...                  ...
+       130                          1.0047232              27.3399
+      -------------------------------------------------------------
+                  HL-Gap            0.0374255 Eh            1.0184 eV
+             Fermi-level           -0.2785894 Eh           -7.5808 eV
+ 
+ transition dipole moment (au) for excitation:          67          68
+     X       Y       Z   
+   0.1395   0.0166  -0.0063  total (au/Debye):    0.141   0.357
+ dE (eV)             :    0.067
+ oscillator strength :  0.45752E-04
+
+ SCC (total)                   0 d,  0 h,  0 min,  0.156 sec
+ SCC setup                      ...        0 min,  0.000 sec (  0.288%)
+ Dispersion                     ...        0 min,  0.004 sec (  2.647%)
+ classical contributions        ...        0 min,  0.000 sec (  0.197%)
+ integral evaluation            ...        0 min,  0.013 sec (  8.460%)
+ iterations                     ...        0 min,  0.107 sec ( 68.748%)
+ molecular gradient             ...        0 min,  0.013 sec (  8.658%)
+ printout                       ...        0 min,  0.017 sec ( 10.938%)
+
+         :::::::::::::::::::::::::::::::::::::::::::::::::::::
+         ::                     SUMMARY                     ::
+         :::::::::::::::::::::::::::::::::::::::::::::::::::::
+         :: total energy             -71.083372747388 Eh    ::
+         :: gradient norm              0.047994938315 Eh/a0 ::
+         :: HOMO-LUMO gap              1.018398406152 eV    ::
+         ::.................................................::
+         :: SCC energy               -72.219002520919 Eh    ::
+         :: -> isotropic ES            0.015184547412 Eh    ::
+         :: -> anisotropic ES          0.011673729742 Eh    ::
+         :: -> anisotropic XC          0.029757225431 Eh    ::
+         :: -> dispersion             -0.059066722906 Eh    ::
+         :: repulsion energy           1.135629773531 Eh    ::
+         :: add. restraining           0.000000000000 Eh    ::
+         :: total charge               0.000000000000 e     ::
+         :::::::::::::::::::::::::::::::::::::::::::::::::::::
+
+           -------------------------------------------------
+          |                Property Printout                |
+           -------------------------------------------------
+
+    * Orbital Energies and Occupations
+
+         #    Occupation            Energy/Eh            Energy/eV
+      -------------------------------------------------------------
+         1        2.0000           -0.6830275             -18.5861
+       ...           ...                  ...                  ...
+        56        2.0000           -0.3919474             -10.6654
+        57        2.0000           -0.3908131             -10.6346
+        58        2.0000           -0.3883369             -10.5672
+        59        2.0000           -0.3881937             -10.5633
+        60        2.0000           -0.3855517             -10.4914
+        61        2.0000           -0.3602972              -9.8042
+        62        2.0000           -0.3595728              -9.7845
+        63        2.0000           -0.3468328              -9.4378
+        64        2.0000           -0.3137443              -8.5374
+        65        2.0000           -0.3095236              -8.4226
+        66        2.0000           -0.3092398              -8.4148
+        67        1.0000           -0.2826612              -7.6916
+        68        1.0000           -0.2802070              -7.6248 (HOMO)
+        69                         -0.2427815              -6.6064 (LUMO)
+        70                         -0.2311326              -6.2894
+        71                         -0.2163202              -5.8864
+        72                         -0.2125395              -5.7835
+        73                         -0.2002156              -5.4481
+        74                         -0.1989745              -5.4144
+        75                         -0.1801207              -4.9013
+        76                         -0.1593187              -4.3353
+        77                         -0.0949802              -2.5845
+        78                         -0.0800857              -2.1792
+        79                         -0.0731515              -1.9906
+       ...                                ...                  ...
+       130                          1.0047232              27.3399
+      -------------------------------------------------------------
+                  HL-Gap            0.0374255 Eh            1.0184 eV
+             Fermi-level           -0.2785894 Eh           -7.5808 eV
+
+     #   Z          covCN         q      C6AA      α(0)
+     1   6 c        2.837    -0.090    30.237     9.011
+     2   6 c        2.961     0.052    26.821     8.495
+     3   6 c        2.913    -0.056    29.389     8.890
+     4   6 c        2.930    -0.042    29.034     8.837
+     5   6 c        2.913    -0.056    29.383     8.889
+     6   6 c        2.961     0.052    26.820     8.495
+     7   1 h        0.926     0.027     2.630     2.536
+     8   1 h        0.926     0.025     2.651     2.546
+     9   1 h        0.926     0.027     2.633     2.538
+    10   6 c        3.048     0.040    27.053     8.530
+    11   6 c        2.900     0.003    27.949     8.668
+    12   6 c        3.063     0.034    27.188     8.551
+    13   6 c        2.910    -0.047    29.170     8.856
+    14   6 c        2.910    -0.052    29.286     8.874
+    15   6 c        2.924    -0.039    28.963     8.826
+    16   1 h        0.926     0.039     2.464     2.455
+    17   6 c        2.924    -0.039    28.968     8.826
+    18   1 h        0.926     0.029     2.597     2.520
+    19   1 h        0.926     0.032     2.555     2.500
+    20   1 h        0.926     0.031     2.575     2.509
+    21   6 c        3.045     0.040    27.055     8.531
+    22   6 c        2.897     0.003    27.955     8.669
+    23   6 c        3.061     0.034    27.190     8.551
+    24   6 c        2.910    -0.047    29.160     8.855
+    25   6 c        2.910    -0.052    29.296     8.875
+    26   6 c        2.923    -0.039    28.960     8.825
+    27   1 h        0.925     0.038     2.471     2.458
+    28   6 c        2.923    -0.039    28.966     8.826
+    29   1 h        0.926     0.030     2.591     2.517
+    30   1 h        0.926     0.033     2.547     2.496
+    31   1 h        0.925     0.031     2.578     2.511
+    32   7 n        2.870     0.006    21.160     6.832
+    33   7 n        2.827    -0.012    21.475     6.883
+    34   7 n        2.871     0.006    21.152     6.831
+    35   7 n        2.828    -0.011    21.460     6.880
+    36   6 c        3.690    -0.045    21.571     6.647
+    37   1 h        0.924     0.052     2.295     2.369
+    38   1 h        0.924     0.053     2.286     2.364
+    39   1 h        0.924     0.080     1.978     2.200
+    40   6 c        3.690    -0.045    21.576     6.647
+    41   1 h        0.924     0.053     2.278     2.360
+    42   1 h        0.924     0.052     2.291     2.367
+    43   1 h        0.924     0.080     1.979     2.200
+    44  27 co       2.570    -0.275   147.021    24.847
+
+ Mol. C6AA /au·bohr⁶  :      29817.603021
+ Mol. C8AA /au·bohr⁸  :     834597.848599
+ Mol. α(0) /au        :        281.891558
+
+
+Wiberg/Mayer (AO) data.
+largest (>0.10) Wiberg bond orders for each atom
+
+ ---------------------------------------------------------------------------
+     #   Z sym  total        # sym  WBO       # sym  WBO       # sym  WBO
+ ---------------------------------------------------------------------------
+     1   6 c    3.751 --     2 c    1.294     6 c    1.289    44 co   0.842
+                             4 c    0.100
+     2   6 c    3.947 --     3 c    1.399     1 c    1.294    32 n    1.030
+     3   6 c    3.980 --     4 c    1.420     2 c    1.399     7 h    0.962
+     4   6 c    3.984 --     3 c    1.420     5 c    1.418     8 h    0.972
+                             1 c    0.100
+     5   6 c    3.980 --     4 c    1.418     6 c    1.402     9 h    0.962
+     6   6 c    3.947 --     5 c    1.402     1 c    1.289    34 n    1.032
+     7   1 h    0.999 --     3 c    0.962
+     8   1 h    0.997 --     4 c    0.972
+     9   1 h    0.999 --     5 c    0.962
+    10   6 c    3.969 --    13 c    1.356    12 c    1.251    34 n    1.145
+    11   6 c    3.618 --    35 n    1.252    34 n    1.228    44 co   0.848
+    12   6 c    3.964 --    14 c    1.356    10 c    1.251    35 n    1.142
+    13   6 c    3.985 --    15 c    1.459    10 c    1.356    16 h    0.965
+                            14 c    0.105
+    14   6 c    3.966 --    17 c    1.458    12 c    1.356    18 h    0.969
+                            13 c    0.105
+    15   6 c    3.979 --    13 c    1.459    17 c    1.408    19 h    0.971
+    16   1 h    0.998 --    13 c    0.965
+    17   6 c    3.979 --    14 c    1.458    15 c    1.408    20 h    0.972
+    18   1 h    0.999 --    14 c    0.969
+    19   1 h    0.998 --    15 c    0.971
+    20   1 h    0.998 --    17 c    0.972
+    21   6 c    3.969 --    24 c    1.353    23 c    1.252    32 n    1.146
+    22   6 c    3.618 --    33 n    1.253    32 n    1.229    44 co   0.847
+    23   6 c    3.964 --    25 c    1.353    21 c    1.252    33 n    1.143
+    24   6 c    3.985 --    26 c    1.461    21 c    1.353    27 h    0.965
+                            25 c    0.106
+    25   6 c    3.966 --    28 c    1.460    23 c    1.353    29 h    0.969
+                            24 c    0.106
+    26   6 c    3.979 --    24 c    1.461    28 c    1.406    30 h    0.971
+    27   1 h    0.998 --    24 c    0.965
+    28   6 c    3.979 --    25 c    1.460    26 c    1.406    31 h    0.972
+    29   1 h    0.998 --    25 c    0.969
+    30   1 h    0.998 --    26 c    0.971
+    31   1 h    0.998 --    28 c    0.972
+    32   7 n    3.662 --    22 c    1.229    21 c    1.146     2 c    1.030
+    33   7 n    3.621 --    22 c    1.253    23 c    1.143    40 c    1.007
+    34   7 n    3.662 --    11 c    1.228    10 c    1.145     6 c    1.032
+    35   7 n    3.621 --    11 c    1.252    12 c    1.142    36 c    1.008
+    36   6 c    3.972 --    35 n    1.008    37 h    0.976    38 h    0.974
+                            39 h    0.965
+    37   1 h    0.996 --    36 c    0.976
+    38   1 h    0.995 --    36 c    0.974
+    39   1 h    0.993 --    36 c    0.965
+    40   6 c    3.971 --    33 n    1.007    42 h    0.976    41 h    0.974
+                            43 h    0.966
+    41   1 h    0.995 --    40 c    0.974
+    42   1 h    0.996 --    40 c    0.976
+    43   1 h    0.993 --    40 c    0.966
+    44  27 co   3.009 --    11 c    0.848    22 c    0.847     1 c    0.842
+ ---------------------------------------------------------------------------
+
+Topologies differ in total number of bonds
+Writing topology from bond orders to xtbtopo.mol
+
+molecular dipole:
+                 x           y           z       tot (Debye)
+ q only:       -0.007      -1.285      -0.660
+   full:       -0.004      -1.704      -0.230       4.370
+molecular quadrupole (traceless):
+                xx          xy          yy          xz          yz          zz
+ q only:        4.642       0.022       7.168      -0.032       2.170     -11.810
+  q+dip:       10.373       0.003      10.983      -0.087      -3.021     -21.356
+   full:        6.521       0.011       8.378      -0.078      -2.853     -14.898
+
+
+           -------------------------------------------------
+          | TOTAL ENERGY              -71.083372747388 Eh   |
+          | GRADIENT NORM               0.047994938315 Eh/α |
+          | HOMO-LUMO GAP               1.018398406152 eV   |
+           -------------------------------------------------
+########################################################################
+[WARNING] Runtime exception occurred
+-1- restart_readRestart: Multiplicity missmatch in restart file.
+########################################################################
+
+------------------------------------------------------------------------
+ * finished run on 2026/12/14 at 05:53:22.082     
+------------------------------------------------------------------------
+ total:
+ * wall-time:     0 d,  0 h,  0 min,  0.182 sec
+ *  cpu-time:     0 d,  0 h,  0 min,  3.868 sec
+ * ratio c/w:    21.226 speedup
+ SCF:
+ * wall-time:     0 d,  0 h,  0 min,  0.156 sec
+ *  cpu-time:     0 d,  0 h,  0 min,  3.387 sec
+ * ratio c/w:    21.705 speedup
+
+normal termination of xtb

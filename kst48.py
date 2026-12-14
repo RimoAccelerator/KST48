@@ -3,6 +3,12 @@ import sys
 import re
 import numpy
 import math
+import shutil
+import subprocess
+
+# NumPy 2.x removed numpy.mat.  KST48 only uses it as a 2-D matrix wrapper.
+if not hasattr(numpy, 'mat'):
+    numpy.mat = numpy.asmatrix
 
 THRESH_dE = 0.000050
 THRESH_RMS = 0.0025
@@ -13,6 +19,40 @@ MAX_STEPS = 100
 MAX_STEP_SIZE = 0.1
 NUM_ATOM = 0
 REDUCED_FACTOR = 0.5
+# Optimization algorithm: 'hybrid' (BFGS then GDIIS), 'pure' (BFGS only),
+# or 'gdiis' (GDIIS from the very first step).
+OPT_METHOD = 'hybrid'
+# Scale of the initial identity Hessian.  B0 = scale * I.
+INITIAL_HESSIAN_SCALE = 1.0
+# Additional scaling of the BFGS quasi-Newton step.  The old tuned hybrid
+# path used 15; the corrected pure-BFGS path uses 1 by default.
+BFGS_STEP_SCALE = 1.0
+LEGACY_BFGS_STEP_SCALE = 15.0
+# Updater used for the 3 BFGS pre-steps of the hybrid algorithm.
+# 'psb' preserves the tuned legacy behaviour; 'bfgs' uses the corrected update.
+HYBRID_PRE_UPDATER = 'psb'
+HYBRID_PRE_STEP_SCALE = 1.0
+KWD1 = ''
+KWD2 = ''
+CHARGE1 = 0
+CHARGE2 = 0
+# TD-DFT excited-state tracking
+TRACK_TD = False
+TD_ROOT_A = 1
+TD_ROOT_B = 1
+TD_NSTATES_A = 0
+TD_NSTATES_B = 0
+TD_TARGET_A = None
+TD_TARGET_B = None
+TD_MANIFOLD_A = None
+TD_MANIFOLD_B = None
+TD_TRACK_MODE = 'coefficient'
+MULTIWFN_COMM = ''
+FORMCHK_COMM = 'formchk'
+ORCA2MKL_COMM = 'orca_2mkl'
+TD_NTO_TARGET_A = None
+TD_NTO_TARGET_B = None
+BOHR_TO_ANG = 0.529177210903
 
 LIST_ELEMENT = []
 HEADER_A = ''
@@ -165,6 +205,11 @@ def inputParser(Path):
     global REDUCED_FACTOR
     global MAX_STEPS
     global MAX_STEP_SIZE
+    global THRESH_dE
+    global THRESH_RMS
+    global THRESH_MAX_DIS
+    global THRESH_MAX_G
+    global THRESH_RMS_G
     global BAGELMODEL
     global ISONIOM
     global CHARGEANDMULTFORONIOM1
@@ -172,6 +217,20 @@ def inputParser(Path):
     global ONIOMLAYERINFO
     global FIXEDATOMS
     global FIX_DE
+    global OPT_METHOD
+    global INITIAL_HESSIAN_SCALE
+    global BFGS_STEP_SCALE
+    global HYBRID_PRE_UPDATER
+    global HYBRID_PRE_STEP_SCALE
+    global KWD1
+    global KWD2
+    global CHARGE1
+    global CHARGE2
+    global TRACK_TD
+    global TD_TRACK_MODE
+    global MULTIWFN_COMM
+    global FORMCHK_COMM
+    global ORCA2MKL_COMM
     charge, mult1, mult2, method, nprocs, mem, state1, state2, charge2 = ['', '', '', '', '', '', '', '', '']
     command = {'gau': '', 'orca': '', 'xtb': '', 'bagel': ''}
     runMode = 'normal'
@@ -266,6 +325,26 @@ def inputParser(Path):
                     charge2 = parameter
                 elif 'charge' in l:
                     charge = parameter
+                elif 'opt_method' in l:
+                    OPT_METHOD = parameter.lower()
+                elif 'initial_hessian_scale' in l:
+                    INITIAL_HESSIAN_SCALE = float(parameter)
+                elif 'bfgs_step_scale' in l:
+                    BFGS_STEP_SCALE = float(parameter)
+                elif 'track_td' in l and parameter == 'true':
+                    TRACK_TD = True
+                elif 'td_track_mode' in l:
+                    TD_TRACK_MODE = parameter.lower()
+                elif 'multiwfn_comm' in l:
+                    MULTIWFN_COMM = parameter_bk.strip()
+                elif 'formchk_comm' in l:
+                    FORMCHK_COMM = parameter_bk.strip()
+                elif 'orca2mkl_comm' in l:
+                    ORCA2MKL_COMM = parameter_bk.strip()
+                elif 'hybrid_pre_updater' in l:
+                    HYBRID_PRE_UPDATER = parameter.lower()
+                elif 'hybrid_pre_step_scale' in l:
+                    HYBRID_PRE_STEP_SCALE = float(parameter)
                 elif 'method' in l:
                     method = parameter
                 elif 'mult1' in l:
@@ -304,13 +383,16 @@ def inputParser(Path):
                     TD1 = parameter
                 elif 'td2' in l:
                     TD2 = parameter
+                elif 'kwd1' in l:
+                    KWD1 = parameter_bk.strip()
+                elif 'kwd2' in l:
+                    KWD2 = parameter_bk.strip()
                 elif 'mp2' in l and parameter == 'true':
                     MP2 = True
                 elif 'reduced_factor' in l:
                     REDUCED_FACTOR = float(parameter)
                 elif 'bagel_model' in l:
                     BAGELMODEL = parameter
-                    print(f'You are using the BAGEL model using file {BAGELMODEL}. Please ensure it is correct.')
                 elif 'mode' in l:
                     runMode = parameter
                 elif 'fixedatoms' in l:
@@ -328,6 +410,11 @@ def inputParser(Path):
     PROG_COMM = command[PROG]
     if charge2 == '':
         charge2 = charge
+    CHARGE1 = int(charge) if str(charge).strip() != '' else 0
+    CHARGE2 = int(charge2) if str(charge2).strip() != '' else CHARGE1
+    if PROG == 'bagel' and BAGELMODEL:
+        print(f'You are using the BAGEL model using file {BAGELMODEL}. '
+              'Please ensure it is correct.')
     return [nprocs, mem, charge, charge2, mult1, mult2, method, runMode, state1, state2]
 
 
@@ -458,7 +545,7 @@ def readForceAndGeomForBAGEL(path, state):
                 isForce = False
             elif ' === FCI iteration ===' in l:
                 isEnergy = True
-            elif isEnergy and (re.match("\s*[0-9]+\s*[0-9]+\s*\*\s*\-*[0-9]+", l) is not None):
+            elif isEnergy and (re.match(r"\s*[0-9]+\s*[0-9]+\s*\*\s*\-*[0-9]+", l) is not None):
                 if int(l.split()[1]) == int(state):
                     E = float(l.split()[-3])
             elif 'MS-CASPT2 energy : state' in l:
@@ -468,7 +555,7 @@ def readForceAndGeomForBAGEL(path, state):
                 #{ "atom" : "C", "xyz" : [      7.990821,      1.210697,      3.574653 ] },
                 thisAtom = l.split('[')[-1].split(']')[0].split(',')
                 geomArr.extend(thisAtom)
-            elif isForce and (re.match("\s*[x,y,z]\s*\-*[0-9]+", l) is not None):
+            elif isForce and (re.match(r"\s*[x,y,z]\s*\-*[0-9]+", l) is not None):
                 forceArr.append(l.split()[-1])
     # BAGEL outputs gradients. Here it is adapted to gaussian, which is the
     # force
@@ -485,6 +572,9 @@ def readForceAndGeom(path, state = 0):
         geomArr, forceArr, E = readForceAndGeomForGaussian(path)
     elif PROG == 'orca':
         geomArr, forceArr, E = readForceAndGeomForORCA(path)
+    elif PROG == 'xtb':
+        # xTB --grad writes an ORCA-style .engrad file next to the input.
+        geomArr, forceArr, E = readForceAndGeomForORCA(path)
     elif PROG == 'bagel':
         geomArr, forceArr, E= readForceAndGeomForBAGEL(path, state)
     else:
@@ -500,7 +590,7 @@ def readGeomFromXyz(path):
     tempElementArr = []
     with open(path) as f:
         for l in f.readlines():
-            if re.match("\s*\S+\s+\-*[0-9]*\.*[0-9]+\s+\-*[0-9]*\.*[0-9]+\s+\-*[0-9]*\.*[0-9]+\s*", l) is not None:
+            if re.match(r"\s*\S+\s+\-*[0-9]*\.*[0-9]+\s+\-*[0-9]*\.*[0-9]+\s+\-*[0-9]*\.*[0-9]+\s*", l) is not None:
                 geomArr.extend(l.split()[1:])
                 tempElementArr.append(l.split()[0])
             elif l.strip().isdigit(): # update the geometry and elements for xyz trajectories
@@ -514,7 +604,7 @@ def readGeomFromGjf(path):
     tempElementArr = []
     with open(path) as f:
         for l in f.readlines():
-            if re.match("\s*\S+\s+\-*[0-9]*\.*[0-9]+\s+\-*[0-9]*\.*[0-9]+\s+\-*[0-9]*\.*[0-9]+\s*", l) is not None:
+            if re.match(r"\s*\S+\s+\-*[0-9]*\.*[0-9]+\s+\-*[0-9]*\.*[0-9]+\s+\-*[0-9]*\.*[0-9]+\s*", l) is not None:
                 geomArr.extend(l.split()[1:])
                 tempElementArr.append(l.split()[0])
     geomArr = [float(i) for i in geomArr]
@@ -795,8 +885,575 @@ def writeBAGEL(Geom, Model, Name, State = 0, Mult = 1):
     f.write(bagel)
     f.close()
 
-def runEachStep(Geom, NStep, Header_A, Header_B, Tail1, Tail2, BagelModel, mult1, mult2, state1, state2):
+def _normalize_td_vector(vec):
+    norm = math.sqrt(sum(v * v for v in vec.values()))
+    if norm == 0:
+        return {}
+    return {k: v / norm for k, v in vec.items()}
+
+
+def parseGaussianTDStates(path):
+    """Parse the Excited State blocks of a Gaussian TD-DFT output."""
+    states = []
+    current = None
+    with open(path, errors="replace") as f:
+        for line in f:
+            m = re.match(r"\s*Excited State\s+(\d+):", line)
+            if m:
+                if current and current["vector"]:
+                    states.append(current)
+                current = {"root": int(m.group(1)), "energy": None, "vector": {}}
+                e = re.search(r"(-?[0-9.]+)\s*eV", line)
+                if e:
+                    current["energy"] = float(e.group(1))
+                continue
+            if current is not None:
+                m = re.match(r"\s*(\S+)\s*->\s*(\S+)\s+(-?[0-9.]+)", line)
+                if m:
+                    current["vector"][(m.group(1), m.group(2))] = float(m.group(3))
+                elif current["vector"] and (
+                        "This state for optimization" in line
+                        or "Total Energy, E(TD-HF/TD-DFT)" in line
+                        or "SavETr:" in line
+                        or "CISGrd:" in line):
+                    states.append(current)
+                    current = None
+    if current and current["vector"]:
+        states.append(current)
+    # Deduplicate by root, keep the first complete block.
+    unique = {}
+    for s in states:
+        if s["root"] not in unique:
+            s["vector"] = _normalize_td_vector(s["vector"])
+            unique[s["root"]] = s
+    return [unique[k] for k in sorted(unique)]
+
+
+def parseORCATDStates(path, manifold="singlet"):
+    """Parse ORCA TD-DFT state blocks, optionally selecting a spin manifold."""
+    states = []
+    current = None
+    current_manifold = None
+    local_root = 0
+    with open(path, errors="replace") as f:
+        for line in f:
+            low = line.lower()
+            if "excited states (singlets)" in low or "excited states (singlet)" in low:
+                current_manifold = "singlet"
+                local_root = 0
+                continue
+            if "excited states (triplets)" in low or "excited states (triplet)" in low:
+                current_manifold = "triplet"
+                local_root = 0
+                continue
+            if "sf-tda excited states" in low or "spin-flip" in low and "excited states" in low:
+                current_manifold = "sf"
+                local_root = 0
+                continue
+            m = re.match(r"\s*STATE\s+(\d+):\s+E=\s+(-?[0-9.]+)\s+au", line)
+            if m:
+                local_root += 1
+                if current and current["vector"]:
+                    states.append(current)
+                current = {
+                    "root": local_root,
+                    "global": int(m.group(1)),
+                    "energy": float(m.group(2)),
+                    "vector": {},
+                    "manifold": current_manifold,
+                }
+                continue
+            if current is not None:
+                m = re.match(
+                    r"\s*(\d+[ab]?)\s*->\s*(\d+[ab]?)\s*:\s*"
+                    r"([0-9.]+)(?:\s*\(c=\s*(-?[0-9.]+)\))?", line)
+                if m:
+                    if m.group(4) is not None:
+                        coeff = float(m.group(4))
+                    else:
+                        coeff = math.sqrt(max(float(m.group(3)), 0.0))
+                    current["vector"][(m.group(1), m.group(2))] = coeff
+    if current and current["vector"]:
+        states.append(current)
+
+    unique = {}
+    for s in states:
+        if manifold and s["manifold"] not in (None, manifold):
+            continue
+        key = s["root"]
+        if key not in unique:
+            s["vector"] = _normalize_td_vector(s["vector"])
+            unique[key] = s
+    return [unique[k] for k in sorted(unique)]
+
+
+def _td_cosine(v1, v2):
+    if not v1 or not v2:
+        return 0.0
+    common = set(v1) & set(v2)
+    if not common:
+        return 0.0
+    dot = sum(v1[k] * v2[k] for k in common)
+    n1 = math.sqrt(sum(v * v for v in v1.values()))
+    n2 = math.sqrt(sum(v * v for v in v2.values()))
+    return abs(dot) / (n1 * n2)
+
+
+def _set_gaussian_root(td, root):
+    if not td:
+        return td
+    if re.search(r"root\s*=\s*\d+", td, re.I):
+        return re.sub(r"root\s*=\s*\d+", f"root={root}", td, count=1, flags=re.I)
+    m = re.search(r"td\s*=\s*\(([^)]*)\)", td, re.I)
+    if m:
+        inner = m.group(1).rstrip()
+        if inner:
+            inner += ","
+        return td[:m.start(1)] + inner + f"root={root}" + td[m.end(1):]
+    return td
+
+
+def _set_gaussian_root_in_header(header, root):
+    def repl(m):
+        inner = m.group(1).rstrip()
+        if re.search(r"root\s*=\s*\d+", inner, re.I):
+            inner = re.sub(r"root\s*=\s*\d+", f"root={root}", inner, count=1, flags=re.I)
+        else:
+            inner = (inner + "," if inner else "") + f"root={root}"
+        return f"td=({inner})"
+    return re.sub(r"td\s*=\s*\(([^)]*)\)", repl, header, count=1, flags=re.I)
+
+
+def _set_orca_root(tail, root):
+    m = re.search(r"(?is)(%\s*(?:tddft|cis)\b.*?\bend\b)", tail)
+    if not m:
+        return tail
+    block = m.group(1)
+    if re.search(r"(?i)\biroot\s+\d+", block):
+        block = re.sub(r"(?i)\biroot\s+\d+", f"iroot {root}", block, count=1)
+    else:
+        block = re.sub(r"(?i)\bend\b", f"iroot {root}\nend", block, count=1)
+    return tail[:m.start()] + block + tail[m.end():]
+
+
+def _orca_td_block(tail):
+    m = re.search(r"(?is)(%\s*(?:tddft|cis)\b.*?\bend\b)", tail)
+    return m.group(1) if m else ""
+
+
+def _multiwfn_call(multiwfn, fchk, stdin_text):
+    try:
+        proc = subprocess.run(
+            f"{multiwfn} {fchk}", shell=True, input=stdin_text,
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            timeout=300)
+        return proc.stdout.splitlines()
+    except Exception as exc:
+        print(f'Warning: Multiwfn call failed: {exc}')
+        return []
+
+
+def _gen_nto(multiwfn, fchk_input, log_input, state_index, nto_fchk):
+    cmd = f"18\n6\n{log_input}\n{state_index}\n2\n{nto_fchk}\n"
+    lines = _multiwfn_call(multiwfn, fchk_input, cmd)
+    eigens = []
+    homoi = 0
+    in_eigens = False
+    for line in lines:
+        m = re.match(r"\s*Orbitals from\s*(\d+)\s*to\s*(\d+)\s*are occupied", line)
+        if m:
+            homoi = int(m.group(2))
+        if "The highest 10 eigenvalues of NTO pairs" in line:
+            in_eigens = True
+        elif "Sum of all eigenvalues" in line:
+            in_eigens = False
+        elif in_eigens:
+            eigens.extend(float(x) for x in line.split())
+    return eigens, homoi
+
+
+def _set_occ_for_hole(multiwfn, nto_fchk, molden_out, eigens, homoi):
+    current = homoi - 10
+    if current > 0:
+        cmd = f"6\n26\n1-{current}\n0\n"
+    else:
+        cmd = "6\n26\n"
+    current = homoi
+    for e in eigens:
+        cmd += f"{current}\n{max(e, 1e-12) ** 0.25:.6f}\n"
+        current -= 1
+    cmd += f"00\n-1\n100\n2\n6\n{molden_out}\n"
+    _multiwfn_call(multiwfn, nto_fchk, cmd)
+
+
+def _set_occ_for_electron(multiwfn, nto_fchk, molden_out, eigens, homoi):
+    cmd = f"6\n26\n1-{homoi}\n0\n"
+    current = homoi + 1
+    for e in eigens:
+        cmd += f"{current}\n{max(e, 1e-12) ** 0.25:.6f}\n"
+        current += 1
+    cmd += f"00\n-1\n100\n2\n6\n{molden_out}\n"
+    _multiwfn_call(multiwfn, nto_fchk, cmd)
+
+
+def _calc_nto_overlap(multiwfn, molden1, molden2, grid=2):
+    cmd = f"\n5\n0\n1\n*,{molden2}\n1\n{grid}\n"
+    lines = _multiwfn_call(multiwfn, molden1, cmd)
+    in_integral = False
+    for line in lines:
+        if "Summing up all value and multiply differential element" in line:
+            in_integral = True
+        elif in_integral:
+            try:
+                return float(line.strip())
+            except ValueError:
+                continue
+    return 0.0
+
+
+def _prepare_nto(multiwfn, fchk, log, state_index, prefix):
+    nto_fchk = prefix + "_nto.fchk"
+    hole = prefix + "_hole.molden"
+    electron = prefix + "_electron.molden"
+    eigens, homoi = _gen_nto(multiwfn, fchk, log, state_index, nto_fchk)
+    if homoi == 0 or not eigens:
+        return None, None
+    _set_occ_for_hole(multiwfn, nto_fchk, hole, eigens, homoi)
+    _set_occ_for_electron(multiwfn, nto_fchk, electron, eigens, homoi)
+    return hole, electron
+
+
+def prepareGaussianTDStep(Geom, NStep, Header_A, Tail1, mult1):
+    """Run a vertical TD-DFT calculation and choose the root before the force job."""
+    global HEADER_A, TD1, TD_ROOT_A, TD_TARGET_A, TD_NTO_TARGET_A
+    if not TRACK_TD or TD_NSTATES_A == 0:
+        return Header_A
+    vheader = re.sub(r"(?i)\bforce\b", "", Header_A)
+    if "guess=read" not in vheader.lower():
+        vheader = vheader.replace("nosymm", "guess=read nosymm")
+    vg = f"JOBS/{NStep}_A_vert.gjf"
+    writeGjf(Geom, vheader, Tail1, vg)
+    os.system(f"{PROG_COMM} {vg}")
+    vlog = f"JOBS/{NStep}_A_vert.log"
+    states = parseGaussianTDStates(vlog)
+    if not states:
+        print("Warning: vertical TD-DFT produced no states; keeping the current root.")
+        return Header_A
+    if TD_TRACK_MODE == 'nto' and MULTIWFN_COMM:
+        vfchk = f"JOBS/{NStep}_A_vert.fchk"
+        os.system(f"{FORMCHK_COMM} a.chk {vfchk} > /dev/null 2>&1")
+        if not os.path.exists(vfchk):
+            print("Warning: formchk failed for the vertical job; using coefficient mode for this step.")
+            chosen = _select_td_state(states, TD_TARGET_A, TD_ROOT_A)
+            TD_TARGET_A = chosen["vector"]
+        else:
+            target = TD_NTO_TARGET_A
+            if target is None:
+                prefix = f"JOBS/nto_{NStep}_A_vert_target"
+                hole, electron = _prepare_nto(MULTIWFN_COMM, vfchk, vlog,
+                                              TD_ROOT_A, prefix)
+                if hole:
+                    TD_NTO_TARGET_A = (hole, electron)
+                chosen = next((s for s in states if s["root"] == TD_ROOT_A),
+                              states[0])
+            else:
+                best = None
+                best_overlap = -1.0
+                best_paths = None
+                for i in range(1, TD_NSTATES_A + 1):
+                    prefix = f"JOBS/nto_{NStep}_A_vert_s{i}"
+                    hole, electron = _prepare_nto(MULTIWFN_COMM, vfchk, vlog,
+                                                  i, prefix)
+                    if not hole:
+                        continue
+                    overlap = (_calc_nto_overlap(MULTIWFN_COMM, target[0], hole)
+                               + _calc_nto_overlap(MULTIWFN_COMM, target[1], electron))
+                    print(f"NTO overlap A state {i}: {overlap:.5f}")
+                    if overlap > best_overlap:
+                        best_overlap = overlap
+                        best = i
+                        best_paths = (hole, electron)
+                if best is None:
+                    chosen = _select_td_state(states, TD_TARGET_A, TD_ROOT_A)
+                    TD_TARGET_A = chosen["vector"]
+                else:
+                    chosen = next((s for s in states if s["root"] == best), states[0])
+                    TD_NTO_TARGET_A = best_paths
+    else:
+        chosen = _select_td_state(states, TD_TARGET_A, TD_ROOT_A)
+        TD_TARGET_A = chosen["vector"]
+    if chosen["root"] != TD_ROOT_A:
+        print(f"TD tracking: state A root changes {TD_ROOT_A} -> "
+              f"{chosen['root']} at step {NStep} (vertical).")
+    TD_ROOT_A = chosen["root"]
+    TD1 = _set_gaussian_root(TD1, TD_ROOT_A)
+    HEADER_A = _set_gaussian_root_in_header(Header_A, TD_ROOT_A)
+    return HEADER_A
+
+
+def trackTDStatesNTO(Geom, NStep, mult1, mult2, state1, state2):
+    global HEADER_A, HEADER_B, TAIL1, TAIL2, TD1, TD2
+    global TD_ROOT_A, TD_ROOT_B, TD_NTO_TARGET_A, TD_NTO_TARGET_B
+    if not TRACK_TD or PROG not in ('gaussian', 'orca') or not MULTIWFN_COMM:
+        return
+    changed = False
+    for state in ('A', 'B'):
+        if state == 'A':
+            nstates, root, target = TD_NSTATES_A, TD_ROOT_A, TD_NTO_TARGET_A
+        else:
+            nstates, root, target = TD_NSTATES_B, TD_ROOT_B, TD_NTO_TARGET_B
+        if nstates == 0:
+            continue
+        log = f'JOBS/{NStep}_{state}.log'
+        if PROG == 'gaussian':
+            chk = 'a.chk' if state == 'A' else 'b.chk'
+            input_file = f'JOBS/{NStep}_{state}.fchk'
+            os.system(f'{FORMCHK_COMM} {chk} {input_file} > /dev/null 2>&1')
+            if not os.path.exists(input_file):
+                print(f'Warning: formchk failed for {chk}; NTO tracking skipped.')
+                continue
+        else:
+            base = 'a' if state == 'A' else 'b'
+            input_file = f'JOBS/{NStep}_{state}.molden'
+            os.system(f'{ORCA2MKL_COMM} JOBS/{base} -molden > /dev/null 2>&1')
+            src = f'JOBS/{base}.molden.input'
+            if os.path.exists(src):
+                os.system(f'mv -f {src} {input_file}')
+            if not os.path.exists(input_file):
+                print(f'Warning: orca_2mkl failed for {base}.gbw; NTO tracking skipped.')
+                continue
+        if target is None:
+            prefix = f'JOBS/nto_{NStep}_{state}_target'
+            hole, electron = _prepare_nto(MULTIWFN_COMM, input_file, log, root, prefix)
+            if hole:
+                if state == 'A':
+                    TD_NTO_TARGET_A = (hole, electron)
+                else:
+                    TD_NTO_TARGET_B = (hole, electron)
+            continue
+        best = None
+        best_overlap = -1.0
+        best_paths = None
+        for i in range(1, nstates + 1):
+            prefix = f'JOBS/nto_{NStep}_{state}_s{i}'
+            hole, electron = _prepare_nto(MULTIWFN_COMM, input_file, log, i, prefix)
+            if not hole:
+                continue
+            overlap = (_calc_nto_overlap(MULTIWFN_COMM, target[0], hole)
+                       + _calc_nto_overlap(MULTIWFN_COMM, target[1], electron))
+            print(f'NTO overlap {state} state {i}: {overlap:.5f}')
+            if overlap > best_overlap:
+                best_overlap = overlap
+                best = i
+                best_paths = (hole, electron)
+        if best is None:
+            continue
+        if best != root:
+            print(f'TD tracking (NTO): state {state} root changes {root} -> {best} '
+                  f'at step {NStep}.')
+            if state == 'A':
+                TD_ROOT_A = best
+            else:
+                TD_ROOT_B = best
+            changed = True
+        if state == 'A':
+            TD_NTO_TARGET_A = best_paths
+        else:
+            TD_NTO_TARGET_B = best_paths
+
+    if changed:
+        if PROG == 'gaussian':
+            TD1 = _set_gaussian_root(TD1, TD_ROOT_A)
+            TD2 = _set_gaussian_root(TD2, TD_ROOT_B)
+            HEADER_A = _set_gaussian_root_in_header(HEADER_A, TD_ROOT_A)
+            HEADER_B = _set_gaussian_root_in_header(HEADER_B, TD_ROOT_B)
+        else:
+            TAIL1 = _set_orca_root(TAIL1, TD_ROOT_A)
+            TAIL2 = _set_orca_root(TAIL2, TD_ROOT_B)
+        runEachStep(Geom, NStep, HEADER_A, HEADER_B, TAIL1, TAIL2,
+                    BAGELMODEL, mult1, mult2, state1, state2, tracking=False)
+        # Rebuild NTO targets at the accepted roots.
+        for state in ('A', 'B'):
+            if state == 'A':
+                nstates, root = TD_NSTATES_A, TD_ROOT_A
+            else:
+                nstates, root = TD_NSTATES_B, TD_ROOT_B
+            if nstates == 0:
+                continue
+            log = f'JOBS/{NStep}_{state}.log'
+            if PROG == 'gaussian':
+                chk = 'a.chk' if state == 'A' else 'b.chk'
+                input_file = f'JOBS/{NStep}_{state}.fchk'
+                os.system(f'{FORMCHK_COMM} {chk} {input_file} > /dev/null 2>&1')
+            else:
+                base = 'a' if state == 'A' else 'b'
+                input_file = f'JOBS/{NStep}_{state}.molden'
+                os.system(f'{ORCA2MKL_COMM} JOBS/{base} -molden > /dev/null 2>&1')
+                src = f'JOBS/{base}.molden.input'
+                if os.path.exists(src):
+                    os.system(f'mv -f {src} {input_file}')
+            prefix = f'JOBS/nto_{NStep}_{state}_accepted'
+            hole, electron = _prepare_nto(MULTIWFN_COMM, input_file,
+                                          log, root, prefix)
+            if hole:
+                if state == 'A':
+                    TD_NTO_TARGET_A = (hole, electron)
+                else:
+                    TD_NTO_TARGET_B = (hole, electron)
+
+
+
+
+def _td_info_gaussian(td):
+    if not td:
+        return 0, 1
+    n = re.search(r"nstates\s*=\s*(\d+)", td, re.I)
+    r = re.search(r"root\s*=\s*(\d+)", td, re.I)
+    return (int(n.group(1)) if n else 0), (int(r.group(1)) if r else 1)
+
+
+def _td_info_orca(tail):
+    block = _orca_td_block(tail)
+    if not block:
+        return 0, 1, None
+    if re.search(r"(?i)\bsf\s+true\b", block):
+        return 0, 1, "sf"
+    n = re.search(r"(?i)\bnroots\s+(\d+)", block)
+    r = re.search(r"(?i)\biroot\s+(\d+)", block)
+    mult = "triplet" if re.search(r"(?i)\birootmult\s+triplet\b", block) else "singlet"
+    root = int(r.group(1)) if r else 1
+    if root == 0:
+        return 0, 0, mult
+    return (int(n.group(1)) if n else 0), root, mult
+
+
+def initTDTracking():
+    global TRACK_TD, TD_NSTATES_A, TD_NSTATES_B, TD_ROOT_A, TD_ROOT_B
+    global TD_MANIFOLD_A, TD_MANIFOLD_B, TD_TRACK_MODE
+    TD_MANIFOLD_A = None
+    TD_MANIFOLD_B = None
+    if not TRACK_TD:
+        return
+    if TD_TRACK_MODE not in ('coefficient', 'nto'):
+        print(f'Unknown td_track_mode {TD_TRACK_MODE!r}; using coefficient mode.')
+        TD_TRACK_MODE = 'coefficient'
+    if TD_TRACK_MODE == 'nto':
+        nto_ok = (PROG == 'gaussian' and MULTIWFN_COMM) or \
+                 (PROG == 'orca' and MULTIWFN_COMM and ORCA2MKL_COMM)
+        if not nto_ok:
+            print('NTO tracking requires Gaussian + multiwfn_comm, or ORCA + '
+                  'multiwfn_comm + orca2mkl_comm; falling back to coefficient mode.')
+            TD_TRACK_MODE = 'coefficient'
     if PROG == 'gaussian':
+        TD_NSTATES_A, TD_ROOT_A = _td_info_gaussian(TD1)
+        TD_NSTATES_B, TD_ROOT_B = _td_info_gaussian(TD2)
+    elif PROG == 'orca':
+        TD_NSTATES_A, TD_ROOT_A, TD_MANIFOLD_A = _td_info_orca(TAIL1)
+        TD_NSTATES_B, TD_ROOT_B, TD_MANIFOLD_B = _td_info_orca(TAIL2)
+    else:
+        print('TD tracking is only available for Gaussian and ORCA; disabled.')
+        TRACK_TD = False
+        return
+    if TD_NSTATES_A == 0 and TD_NSTATES_B == 0:
+        print('TD tracking requested, but no nstates/nroots were found; disabled.')
+        TRACK_TD = False
+        return
+    print(f'TD tracking enabled ({TD_TRACK_MODE} mode): state A root '
+          f'{TD_ROOT_A} / {TD_NSTATES_A} states, state B root '
+          f'{TD_ROOT_B} / {TD_NSTATES_B} states.')
+
+
+def _select_td_state(states, target, current_root):
+    if not states:
+        return None
+    if target is None:
+        chosen = next((s for s in states if s["root"] == current_root), states[0])
+        return chosen
+    scored = [(s, _td_cosine(target, s["vector"])) for s in states]
+    best, score = max(scored, key=lambda x: x[1])
+    if score < 0.2:
+        print(f'Warning: the largest TD-state overlap is only {score:.3f}; '
+              'root tracking may be unreliable.')
+        chosen = next((s for s in states if s["root"] == current_root), best)
+        return chosen
+    return best
+
+
+def trackTDStates(Geom, NStep, mult1, mult2, state1, state2):
+    global HEADER_A, HEADER_B, TAIL1, TAIL2, TD1, TD2
+    global TD_ROOT_A, TD_ROOT_B, TD_TARGET_A, TD_TARGET_B
+    if not TRACK_TD or PROG not in ('gaussian', 'orca'):
+        return
+    if TD_TRACK_MODE == 'nto':
+        trackTDStatesNTO(Geom, NStep, mult1, mult2, state1, state2)
+        return
+    changed = False
+    for state in ('A', 'B'):
+        if state == 'A':
+            nstates, root, target = TD_NSTATES_A, TD_ROOT_A, TD_TARGET_A
+            manifold = TD_MANIFOLD_A
+        else:
+            nstates, root, target = TD_NSTATES_B, TD_ROOT_B, TD_TARGET_B
+            manifold = TD_MANIFOLD_B
+        if nstates == 0:
+            continue
+        log = f'JOBS/{NStep}_{state}.log'
+        if PROG == 'gaussian':
+            states = parseGaussianTDStates(log)
+        else:
+            states = parseORCATDStates(log, manifold or 'singlet')
+        if not states:
+            print(f'Warning: no TD states found in {log}; tracking skipped.')
+            continue
+        chosen = _select_td_state(states, target, root)
+        if chosen is None:
+            continue
+        if chosen['root'] != root:
+            print(f'TD tracking: state {state} root changes {root} -> '
+                  f'{chosen["root"]} at step {NStep}.')
+            if state == 'A':
+                TD_ROOT_A = chosen['root']
+            else:
+                TD_ROOT_B = chosen['root']
+            changed = True
+
+    if changed:
+        if PROG == 'gaussian':
+            TD1 = _set_gaussian_root(TD1, TD_ROOT_A)
+            TD2 = _set_gaussian_root(TD2, TD_ROOT_B)
+            HEADER_A = _set_gaussian_root_in_header(HEADER_A, TD_ROOT_A)
+            HEADER_B = _set_gaussian_root_in_header(HEADER_B, TD_ROOT_B)
+        else:
+            TAIL1 = _set_orca_root(TAIL1, TD_ROOT_A)
+            TAIL2 = _set_orca_root(TAIL2, TD_ROOT_B)
+        runEachStep(Geom, NStep, HEADER_A, HEADER_B, TAIL1, TAIL2,
+                    BAGELMODEL, mult1, mult2, state1, state2, tracking=False)
+
+    # Store the accepted state vectors for the next geometry.
+    for state in ('A', 'B'):
+        if state == 'A':
+            nstates, root, manifold = TD_NSTATES_A, TD_ROOT_A, TD_MANIFOLD_A
+        else:
+            nstates, root, manifold = TD_NSTATES_B, TD_ROOT_B, TD_MANIFOLD_B
+        if nstates == 0:
+            continue
+        log = f'JOBS/{NStep}_{state}.log'
+        if PROG == 'gaussian':
+            states = parseGaussianTDStates(log)
+        else:
+            states = parseORCATDStates(log, manifold or 'singlet')
+        chosen = _select_td_state(states, None, root)
+        if chosen is not None:
+            if state == 'A':
+                TD_TARGET_A = chosen['vector']
+            else:
+                TD_TARGET_B = chosen['vector']
+
+
+def runEachStep(Geom, NStep, Header_A, Header_B, Tail1, Tail2, BagelModel, mult1, mult2, state1, state2, tracking=True):
+    if PROG == 'gaussian':
+        if tracking and TRACK_TD and TD_NSTATES_A > 0:
+            Header_A = prepareGaussianTDStep(Geom, NStep, Header_A, Tail1, mult1)
         writeGjf(Geom, Header_A, Tail1, f'JOBS/{NStep}_A.gjf')
         writeGjf(Geom, Header_B, Tail2, f'JOBS/{NStep}_B.gjf')
         os.system(f'{PROG_COMM} JOBS/{NStep}_B.gjf')
@@ -814,16 +1471,26 @@ def runEachStep(Geom, NStep, Header_A, Header_B, Tail1, Tail2, BagelModel, mult1
             os.system(f'mv JOBS/{NStep}_A.gbw  JOBS/a.gbw')
         writeXYZ(Geom, f'JOBS/{NStep}.xyz')
     elif PROG == 'xtb':
-        writeXYZ(Geom, Header_A, Tail1, f'JOBS/{NStep}_A.xyz')
-        writeXYZ(Geom, Header_B, Tail2, f'JOBS/{NStep}_B.xyz')
-        os.system(f'{PROG_COMM} JOBS/{NStep}_B.xyz')
-        os.system(f'{PROG_COMM} JOBS/{NStep}_A.xyz')
+        writeXYZ(Geom, f'JOBS/{NStep}_A.xyz')
+        writeXYZ(Geom, f'JOBS/{NStep}_B.xyz')
+        for state, chg, mult, kwd in (
+                ('B', CHARGE2, mult2, KWD2),
+                ('A', CHARGE1, mult1, KWD1)):
+            uhf = max(int(mult) - 1, 0)
+            cmd = (f'cd JOBS && {PROG_COMM} {NStep}_{state}.xyz '
+                   f'--chrg {chg} --uhf {uhf} --grad {kwd} '
+                   f'> {NStep}_{state}.log 2>&1')
+            os.system(cmd)
+        writeXYZ(Geom, f'JOBS/{NStep}.xyz')
     elif PROG == 'bagel':
         writeBAGEL(Geom, BAGELMODEL, f'JOBS/{NStep}_A.json', Mult = mult1, State = state1)
         writeBAGEL(Geom, BAGELMODEL, f'JOBS/{NStep}_B.json', Mult = mult2, State = state2)
         os.system(f'{PROG_COMM} JOBS/{NStep}_B.json > JOBS/{NStep}_B.log')
         os.system(f'{PROG_COMM} JOBS/{NStep}_A.json > JOBS/{NStep}_A.log')
         writeXYZ(Geom, f'JOBS/{NStep}.xyz')
+
+    if tracking and TRACK_TD and PROG == 'orca':
+        trackTDStates(Geom, NStep, mult1, mult2, state1, state2)
 
 
 def getG(NStep, state1 = 0, state2 = 0):
@@ -856,15 +1523,19 @@ def getG(NStep, state1 = 0, state2 = 0):
     effiecient_g = numpy.array(effiecient_g)
     return numpy.mat(geomArr), effiecient_g, E1, E2
 
-def propagationBFGS(X0, Gk, Bk):
+def propagationBFGS(X0, Gk, Bk, step_scale=1.0):
     global LAMBDAS
     global LAMBDA_DE
-    # rho = 0.01 #set rho = 0.01 for minimum opt, and 15 for MECP opt
-    rho = 15
-    dk = -numpy.linalg.solve(Bk, Gk)
-    if numpy.linalg.norm(dk) > 0.1:
-        dk = dk * 0.1 / numpy.linalg.norm(dk)
-    XNew = X0 + rho * dk
+    G = numpy.asarray(Gk, dtype=float).reshape(-1)
+    try:
+        dk = -numpy.linalg.solve(numpy.asarray(Bk, dtype=float), G)
+    except numpy.linalg.LinAlgError:
+        print('Warning: singular BFGS Hessian, falling back to steepest descent.')
+        dk = -G
+    dk = dk * step_scale
+    print(f'Quasi-Newton step norm (BFGS, scale={step_scale}): '
+          f'{numpy.linalg.norm(dk):.6f}')
+    XNew = X0 + numpy.mat(dk)
     if len(LAMBDAS) != 0:
         LAMBDAS = XNew[0, -len(LAMBDAS) - len(LAMBDA_DE) : -len(LAMBDA_DE)].tolist()[0]
     if LAMBDA_DE != []:
@@ -884,17 +1555,27 @@ def propagationGDIIS(Xs, Gs, Hs):
     for i in range(1, dimension):
         H_mean += Hs[i]
     H_mean /= dimension
+    try:
+        Hinv = H_mean.I
+    except (AttributeError, numpy.linalg.LinAlgError):
+        Hinv = numpy.mat(numpy.linalg.pinv(numpy.asarray(H_mean, dtype=float)))
     for i in range(dimension):
         # print(Hs[i])
         # EMat[i] = (Hs[i].I * numpy.mat(Gs[i]).T).flatten()
-        EMat[i] = (H_mean.I * numpy.mat(Gs[i]).T).flatten()
+        EMat[i] = (Hinv * numpy.mat(Gs[i]).T).flatten()
         # EMat[i] = (Gs[i].T).flatten()
     onesBlock = numpy.mat(numpy.ones(dimension))
     # construct the Bmat: B 1|1 0, Bij = ei*ej
     BMat = numpy.block([[EMat * EMat.T, onesBlock.T],
                         [onesBlock, numpy.mat([0])]])
     y = numpy.append(numpy.zeros(dimension), 1)
-    c = numpy.linalg.solve(BMat, y)
+    try:
+        c = numpy.linalg.solve(BMat, y)
+    except numpy.linalg.LinAlgError:
+        # Linearly dependent history (common for small/linear systems):
+        # fall back to a least-squares solution instead of aborting.
+        c = numpy.linalg.lstsq(numpy.asarray(BMat, dtype=float),
+                               numpy.asarray(y, dtype=float), rcond=None)[0]
     c = numpy.delete(c, -1)  # delete the last element, lambda, in c vector
     XNew_prime = numpy.mat(numpy.zeros(NUM_ATOM * 3 + len(LAMBDAS) + len(LAMBDA_DE)))
     GNew_prime = numpy.mat(numpy.zeros(NUM_ATOM * 3 + len(LAMBDAS) + len(LAMBDA_DE)))
@@ -904,7 +1585,7 @@ def propagationGDIIS(Xs, Gs, Hs):
         GNew_prime += Gs[i] * c[i]
         HNew_prime += Hs[i] * c[i]
     # XNew = XNew_prime - GNew_prime
-    XNew = XNew_prime - (H_mean.I * numpy.mat(GNew_prime).T).flatten()
+    XNew = XNew_prime - (Hinv * numpy.mat(GNew_prime).T).flatten()
     # XNew = XNew_prime - (HNew_prime.I * numpy.mat(GNew_prime).T).flatten()
 
     #LAMBDAS = XNew[0, NUM_ATOM * 3 - len(LAMBDAS) + 1:].tolist()[0]
@@ -944,53 +1625,71 @@ def propagationGEDIIS(Xs, Gs, Hs,
 
 
 def MaxStep(X0, XNew, factor=1):
-    dX = XNew - X0
+    dX = numpy.asarray(XNew - X0, dtype=float)
+    rawNorm = numpy.linalg.norm(dX)
     dX *= factor
-    stepsize_norm = numpy.linalg.norm(dX)
-    if stepsize_norm > MAX_STEP_SIZE:
-        print(f'current stepsize: {stepsize_norm} is reduced to max_size')
-        dX = dX * MAX_STEP_SIZE / numpy.linalg.norm(dX)
+    scaledNorm = numpy.linalg.norm(dX)
+    if scaledNorm > MAX_STEP_SIZE and scaledNorm > 0:
+        dX = dX * MAX_STEP_SIZE / scaledNorm
+    appliedNorm = numpy.linalg.norm(dX)
+    print(f'Step norm: raw={rawNorm:.6f}, scaled={scaledNorm:.6f}, '
+          f'applied={appliedNorm:.6f} (factor={factor}, cap={MAX_STEP_SIZE})')
     return X0 + dX
 
 
-def HessianUpdator(Bk, yk, sk):
-    # 10.1002/wcms.34
-    Bk_BFGS = Bk + float(1.0 / (sk * yk.T)) * (
-                float(1 + (yk * Bk * yk.T) / (sk * yk.T)) * (sk.T * sk) - (sk.T * yk * Bk + Bk * yk.T * sk))
-    Bk_SR1 = Bk + (yk.T - Bk * sk.T) * (yk.T - Bk * sk.T).T / float((yk.T - Bk * sk.T).T * sk.T)  # slow convergence
-    Bk_PSB = Bk + ((yk.T - Bk * sk.T) * sk + sk.T * (yk.T - Bk * sk.T).T) / (sk * sk.T) \
-             - (float(sk * (yk.T - Bk * sk.T)) * sk.T * sk) / float(sk * sk.T) ** 2
+def HessianUpdator(Bk, yk, sk, legacy=False):
+    if legacy:
+        # Original PSB update (the old code returned Bk_PSB) kept for the
+        # tuned hybrid/GDIIS path.  It is written without 1x1 matrix-to-float
+        # conversions and with a guard against a zero displacement.
+        B = numpy.asarray(Bk, dtype=float)
+        s = numpy.asarray(sk, dtype=float).reshape(-1)
+        y = numpy.asarray(yk, dtype=float).reshape(-1)
+        ss = float(s @ s)
+        if ss < 1e-14:
+            return numpy.mat(B)
+        v = y - B @ s
+        sv = float(s @ v)
+        Bnew = B + (numpy.outer(v, s) + numpy.outer(s, v)) / ss \
+            - (sv / ss ** 2) * numpy.outer(s, s)
+        Bnew = 0.5 * (Bnew + Bnew.T)
+        return numpy.mat(Bnew)
 
-    phi = float((yk.T - Bk * sk.T).T * sk.T) ** 2 / \
-          float((yk.T - Bk * sk.T).T * (yk.T - Bk * sk.T)) / float(sk * sk.T)
-    Bk_Bofill = phi * Bk_SR1 + (1 - phi) * Bk_PSB  # slow convergence
-    Bk = Bk_PSB
-    # Bk = Bk_BFGS
-    # Bk = Bk_Bofill
-    eigval, eigvec = numpy.linalg.eig(Bk)
-    eigval = numpy.real(eigval)
-    numimag = 0
-    # Bk_BFGS is always positive finite, while Bk_PBS is not.
-    for i in eigval:
-        if i < 0:
-            # print(i)
-            numimag += 1
-    # if numimag > 0:
-    #   print('Negative eigenvals found for Bk_PSB, Bk_BFGS used instead')
-    #   Bk = Bk_BFGS
-    return Bk
+    # True BFGS update of the Hessian matrix:
+    # B_{k+1} = B_k + y*y^T/(s^T y) - (B_k s)(B_k s)^T/(s^T B_k s)
+    B = numpy.asarray(Bk, dtype=float)
+    s = numpy.asarray(sk, dtype=float).reshape(-1)
+    y = numpy.asarray(yk, dtype=float).reshape(-1)
+    sy = float(s @ y)
+    if sy <= 1e-12 * max(numpy.linalg.norm(s) * numpy.linalg.norm(y), 1.0):
+        # Non-positive curvature: skip the update instead of destroying B.
+        return numpy.mat(B)
+    Bs = B @ s
+    sBs = float(s @ Bs)
+    if abs(sBs) < 1e-14:
+        return numpy.mat(B)
+    Bnew = B + numpy.outer(y, y) / sy - numpy.outer(Bs, Bs) / sBs
+    Bnew = 0.5 * (Bnew + Bnew.T)
+    # GDIIS inverts the averaged Hessian, so keep it positive definite.
+    eigval, eigvec = numpy.linalg.eigh(Bnew)
+    floor = 1e-8 * max(abs(eigval[-1]), 1.0)
+    if eigval[0] < floor:
+        eigval = numpy.maximum(eigval, floor)
+        Bnew = eigvec @ numpy.diag(eigval) @ eigvec.T
+        Bnew = 0.5 * (Bnew + Bnew.T)
+    return numpy.mat(Bnew)
 
 
-def BFGS(X0, G0, B0, nstep, state1 = 0, state2 = 0, mult1 = 1, mult2 = 1):
+def BFGS(X0, G0, B0, nstep, state1 = 0, state2 = 0, mult1 = 1, mult2 = 1,
+         legacy=False, step_scale=1.0):
     print(f'\nNow Entering BFGS Step {nstep}')
-    XNew = propagationBFGS(X0, G0, B0)
+    XNew = propagationBFGS(X0, G0, B0, step_scale=step_scale)
     XNew = MaxStep(X0, XNew)
     runEachStep(XNew, nstep + 1, HEADER_A, HEADER_B, TAIL1, TAIL2, BAGELMODEL, mult1, mult2, state1, state2)
     sk = XNew - X0
     _, GNew, E1, E2 = getG(nstep + 1, state1 = state1, state2 = state2)
     yk = numpy.mat(GNew - G0)
-    Bk = HessianUpdator(B0, yk, sk)
-    # Bk_BFGS = Bk - (Bk * sk.T * sk * Bk) / float(sk * Bk * sk.T) + (yk.T * yk) / float(yk * sk.T)
+    Bk = HessianUpdator(B0, yk, sk, legacy=legacy)
     return [XNew, GNew, Bk, E1, E2]
 
 
@@ -1001,6 +1700,9 @@ def GDIIS(Xs, Gs, Bs, nstep, Es, flag='gdiis', state1 = 0, state2 = 0, mult1 = 1
         XNew2 = GEDIISpropagation(Xs, Gs, Bs, Es)
         XNew = XNew * 0.5 + XNew2 * 0.5
     factor = 1
+    # This deliberately reproduces the historical behaviour: the norm of the
+    # whole GDIIS history is compared with the threshold.  It was part of the
+    # tuned GDIIS parameters and performs better on the MECP test set.
     if numpy.linalg.norm(Gs) < THRESH_RMS_G * 10:
         factor = REDUCED_FACTOR
     XNew = MaxStep(Xs[-1], XNew, factor)
@@ -1008,33 +1710,26 @@ def GDIIS(Xs, Gs, Bs, nstep, Es, flag='gdiis', state1 = 0, state2 = 0, mult1 = 1
     sk = XNew - Xs[-1]
     _, GNew, E1, E2 = getG(nstep + 1, state1 = state1, state2 = state2)
     yk = numpy.mat(GNew - Gs[-1])
-    Bk = HessianUpdator(Bs[-1], yk, sk)
+    Bk = HessianUpdator(Bs[-1], yk, sk, legacy=True)
     return [XNew, GNew, Bk, E1, E2]
 
 
-def isConverged(E1, E2, X0, X1, G1):
+def isConverged(E1, E2, X0, X1, G1, step=None):
+    n3 = NUM_ATOM * 3
     dE = E2 - E1
     if FIX_DE != 0:
-        dE = -dE - FIX_DE * 96485 / 4184 /627.51
-    print(numpy.linalg.norm(X0 - X1))
-    rms = numpy.linalg.norm(X0 - X1) / math.sqrt(NUM_ATOM * 3)
+        dE = -dE - FIX_DE * 96485 / 4184 / 627.51
+    dX = numpy.asarray(X0 - X1, dtype=float).reshape(-1)[:n3]
+    displacementNorm = numpy.linalg.norm(dX)
+    rms = displacementNorm / math.sqrt(n3)
     maxDis = 0
-    for i in range(0, NUM_ATOM * 3, 3):
-        dist = math.sqrt((X0[0,
-                             i] - X1[0,
-                                     i])**2 + (X0[0,
-                                                  i + 1] - X1[0,
-                                                              i + 1])**2 + (X0[0,
-                                                                               i + 2] - X1[0,
-                                                                                           i + 2])**2)
+    for i in range(0, n3, 3):
+        dist = math.sqrt(dX[i] ** 2 + dX[i + 1] ** 2 + dX[i + 2] ** 2)
         if dist > maxDis:
             maxDis = dist
-    rmsG = numpy.linalg.norm(G1) / math.sqrt(NUM_ATOM * 3)
-    maxG = 0
-    for i in range(0, NUM_ATOM * 3, 3):
-        g = abs(G1[i])
-        if g > maxG:
-            maxG = g
+    gVec = numpy.asarray(G1, dtype=float).reshape(-1)[:n3]
+    rmsG = numpy.linalg.norm(gVec) / math.sqrt(n3)
+    maxG = numpy.max(numpy.abs(gVec)) if n3 > 0 else 0.0
     dE_isConv, rms_isConv, max_dis_isConv, max_g_isConv, rms_g_isConv = [
         'NO', 'NO', 'NO', 'NO', 'NO']
     conv_flag = 0
@@ -1053,7 +1748,10 @@ def isConverged(E1, E2, X0, X1, G1):
     if abs(rmsG) < THRESH_RMS_G:
         rms_g_isConv = 'YES'
         conv_flag += 1
+    if step is not None:
+        print(f'\n--- Convergence check after step {step} ---')
     print(f'E1 = {E1}\nE2 = {E2}')
+    print(f'Geometric step norm       {displacementNorm:5f}')
     if FIX_DE == 0:
         print(
             f'deltaE                    {dE:5f}     {THRESH_dE:5f}     {dE_isConv}')
@@ -1070,25 +1768,44 @@ def isConverged(E1, E2, X0, X1, G1):
         f'RMS Displacement          {rms:5f}     {THRESH_RMS:5f}     {rms_isConv}')
     print(
         f'Maximium Displacement     {maxDis:5f}     {THRESH_MAX_DIS:5f}     {max_dis_isConv}')
-    if conv_flag == 5:
-        return True
-    else:
-        return False
+    return conv_flag == 5
 
 def runOpt(X0, flag='hybrid', state1 = 0, state2 = 0, mult1 = 0, mult2 = 0):
     X0, G0, E1, E2 = getG(0, state1 = state1, state2 = state2)
-    B0 = numpy.eye(numpy.shape(X0)[1])
+    B0 = numpy.mat(numpy.eye(numpy.shape(X0)[1]) * INITIAL_HESSIAN_SCALE)
+    print(f'\n****Optimization algorithm: {flag}****')
+    print(f'Initial Hessian scale: {INITIAL_HESSIAN_SCALE}')
+    # If the starting structure is already a converged MECP (e.g. a restart),
+    # do not take an unnecessary first step.
+    if isConverged(E1, E2, X0, X0, G0, step=0):
+        print('The initial structure already satisfies all convergence criteria.')
+        return [0, X0, E1, E2]
+    print('The initial structure does not satisfy all convergence criteria.')
+    print('If this is a restart from a previously converged MECP, use mode=read')
+    print('with the saved wavefunction (a.chk/b.chk or a.gbw/b.gbw); a fresh')
+    print('SCF can converge to a different electronic state for multi-solution systems.')
     n_step = 0
     Xs, Bs, Gs, Es = [[], [], [], []]
+    if flag == 'gdiis':
+        # Seed GDIIS with the initial point so that it can be used from step 0.
+        Xs, Bs, Gs, Es = [X0], [B0], [G0], [E1]
     X1, G1, B1, E1, E2 = [None, None, None, 0, 0]
-    E0 = E1
     while True:
-        if flag == 'pure' or n_step < 3:
-            X1, G1, B1, E1, E2 = BFGS(X0, G0, B0, n_step, state1 = state1, state2 = state2, mult1 = mult1, mult2 = mult2)
-        elif flag == 'hybrid':
+        if flag == 'pure' or (flag == 'hybrid' and n_step < 3):
+            if flag == 'hybrid':
+                legacy = (HYBRID_PRE_UPDATER == 'psb')
+                step_scale = HYBRID_PRE_STEP_SCALE
+            else:
+                legacy = False
+                step_scale = BFGS_STEP_SCALE
+            X1, G1, B1, E1, E2 = BFGS(
+                X0, G0, B0, n_step, state1=state1, state2=state2,
+                mult1=mult1, mult2=mult2, legacy=legacy,
+                step_scale=step_scale)
+        elif flag in ('hybrid', 'gdiis'):
             X1, G1, B1, E1, E2 = GDIIS(Xs, Gs, Bs, n_step, Es, state1 = state1, state2 = state2, mult1 = mult1, mult2 = mult2)
-        elif flag == 'gediis':
-            X1, G1, B1, E1, E2 = GDIIS(Xs, Gs, Bs, n_step, Es, flag='gediis')
+        else:
+            raise Exception(f'Unknown optimization algorithm: {flag}')
         if len(Xs) > 3:
             Xs.pop(0)
             Bs.pop(0)
@@ -1099,8 +1816,9 @@ def runOpt(X0, flag='hybrid', state1 = 0, state2 = 0, mult1 = 0, mult2 = 0):
         Gs.append(G1)
         Es.append(E1)
         n_step += 1
-        if isConverged(E1, E2, X0, X1, G1):
-            return [n_step, X1]
+        if isConverged(E1, E2, X0, X1, G1, step=n_step):
+            print('****Converged!****')
+            return [n_step, X1, E1, E2]
         if n_step > MAX_STEPS:
             raise Exception('Maximium number of steps exceeded.')
         X0 = X1
@@ -1157,6 +1875,65 @@ def doLST(num_points, header1, header2):
         print(f'DE_{i+1} = {E_A[i] - E_B[i]}')
     exit()
 
+def writeConvergedXyz(Geom, Name='converged_cp.xyz', E1=None, E2=None):
+    """Write the converged MECP geometry in standard XYZ format."""
+    with open(Name, 'w') as f:
+        f.write(f'{NUM_ATOM}\n')
+        if E1 is not None and E2 is not None:
+            dEeV = (E1 - E2) * 27.211386245988
+            f.write(f'MECP converged by KST48: E_A={E1:.10f} Eh, '
+                    f'E_B={E2:.10f} Eh, dE={dEeV:.6f} eV\n')
+        else:
+            f.write('MECP converged by KST48\n')
+        for i in range(NUM_ATOM):
+            f.write('{ele:<2s} {x:14.8f} {y:14.8f} {z:14.8f}\n'.format(
+                ele=str(LIST_ELEMENT[i]).capitalize(),
+                x=float(Geom[0, i * 3]),
+                y=float(Geom[0, i * 3 + 1]),
+                z=float(Geom[0, i * 3 + 2])))
+    print(f'Converged geometry written to {Name}')
+
+
+def copyConvergedOutputs(conv_step, prog, prefix='', copy_gbw=True):
+    """Copy converged A/B inputs and outputs into the working directory."""
+    stem = f'{prefix}_{conv_step}' if prefix else str(conv_step)
+    if prog == 'gaussian':
+        suffixes = ['gjf', 'log']
+    elif prog == 'orca':
+        suffixes = ['inp', 'log', 'engrad']
+    elif prog == 'xtb':
+        suffixes = ['xyz', 'log', 'engrad']
+    elif prog == 'bagel':
+        suffixes = ['json', 'log', 'xyz']
+    else:
+        suffixes = ['log']
+    for state in ('A', 'B'):
+        for suffix in suffixes:
+            src = f'JOBS/{conv_step}_{state}.{suffix}'
+            dst = f'{stem}_{state}.{suffix}'
+            if os.path.exists(src):
+                shutil.copy2(src, dst)
+                print(f'Copied {src} -> {dst}')
+        if prog == 'orca':
+            # KST48 redirects ORCA stdout to .log; also expose it as .out.
+            src = f'JOBS/{conv_step}_{state}.log'
+            dst = f'{stem}_{state}.out'
+            if os.path.exists(src):
+                shutil.copy2(src, dst)
+                print(f'Copied {src} -> {dst}')
+    if prog == 'orca' and copy_gbw:
+        for gbw in ('a.gbw', 'b.gbw'):
+            src = f'JOBS/{gbw}'
+            if os.path.exists(src):
+                shutil.copy2(src, gbw)
+                print(f'Copied {src} -> {gbw}')
+    if prog == 'gaussian':
+        # Gaussian writes a.chk/b.chk directly into the working directory.
+        for chk in ('a.chk', 'b.chk'):
+            if os.path.exists(chk):
+                print(f'Wavefunction file {chk} is already in the working directory.')
+
+
 def main():
     global HEADER_A
     global HEADER_B
@@ -1168,9 +1945,16 @@ def main():
     if len(sys.argv) < 2:
         raise Exception('No input file found. Please run the program like: python3 kst48.py your_input_file')
     _, inp = sys.argv
+    os.makedirs('JOBS', exist_ok=True)
+    print('JOBS directory is ready.')
     nprocs, mem, charge, charge2, mult1, mult2, method, runMode, state1, state2 = inputParser(
         sys.argv[1])
     print(f'The current running mode is {runMode}.')
+    print(f'The current optimization algorithm is {OPT_METHOD}.')
+    if PROG == 'xtb' and runMode != 'normal':
+        print('xTB does not use wavefunction read modes; switching to normal mode.')
+        runMode = 'normal'
+    initTDTracking()
     if FIX_DE != 0:
         print('!!!!!!!!!!')
         print(f'Note: the current program is running on FIX_DE MODE! The target dE (E1 - E2) is {FIX_DE} eV.')
@@ -1220,17 +2004,10 @@ def main():
             runEachStep(GEOM, 0, HEADER_A, HEADER_B, TAIL1, TAIL2, BAGELMODEL, mult1, mult2, state1, state2)
             # run JOBS/0_A and 0_B, to obtain the first gradient
             GEOM, force, E = readForceAndGeom('JOBS/0_A.log')
-            conv_step, GEOM = runOpt(GEOM, flag='hybrid', state1 = state1, state2 = state2, mult1 = mult1, mult2 = mult2)
+            conv_step, GEOM, Efinal1, Efinal2 = runOpt(GEOM, flag=OPT_METHOD, state1 = state1, state2 = state2, mult1 = mult1, mult2 = mult2)
             print('****Congrats! MECP has converged****')
-            if PROG == 'gaussian':
-                os.system(f'cp JOBS/{conv_step}_A.gjf .')
-                os.system(f'cp JOBS/{conv_step}_B.gjf .')  # .chk file is already at current folder
-            elif PROG == 'orca':
-                os.system(f'cp JOBS/{conv_step}_A.inp .')
-                os.system(f'cp JOBS/{conv_step}_B.inp .')
-                os.system(f'cp JOBS/a.gbw .; cp JOBS/b.gbw .')
-            os.system(f'cp JOBS/{conv_step}_A.log .')
-            os.system(f'cp JOBS/{conv_step}_B.log .')
+            writeConvergedXyz(GEOM, E1=Efinal1, E2=Efinal2)
+            copyConvergedOutputs(conv_step, PROG)
         # Run PES Scan
         else:  # SCANS: [ [[r,A,B], [start, num, size] ], ... ]
             initial_cons_num = len(CONSTRAINTS)
@@ -1258,21 +2035,15 @@ def main():
                     print(f'****Scan Cycle {i:4f}_{j:4f}****')
                     runEachStep(GEOM, 0, HEADER_A, HEADER_B, TAIL1, TAIL2, BAGELMODEL, mult1, mult2, state1, state2)
                     GEOM, force, E = readForceAndGeom('JOBS/0_A.log')
-                    conv_step, GEOM = runOpt(GEOM, flag='hybrid', state1 = state1, state2 = state2, mult1 = mult1, mult2 = mult2)
+                    conv_step, GEOM, Efinal1, Efinal2 = runOpt(GEOM, flag=OPT_METHOD, state1 = state1, state2 = state2, mult1 = mult1, mult2 = mult2)
                     print('****Congrats! MECP has converged****\n')
-                    if PROG == 'gaussian':
-                        os.system(f'cp JOBS/{conv_step}_A.gjf {i:4f}_{j:4f}.gjf')
-                        os.system(
-                            f'cp JOBS/{conv_step}_B.gjf {i:4f}_{j:4f}.gjf')  # .chk file is already at current folder
-                    elif PROG == 'orca':
-                        os.system(f'cp JOBS/{conv_step}_A.inp {i:4f}_{j:4f}.inp')
-                        os.system(f'cp JOBS/{conv_step}_B.inp {i:4f}_{j:4f}.inp')
-                    # os.system(f'cp JOBS/a.gbw .; cp JOBS/b.gbw .')
-                    os.system(f'cp JOBS/{conv_step}_A.log {i:4f}_{j:4f}.log')
-                    os.system(f'cp JOBS/{conv_step}_B.log {i:4f}_{j:4f}.log')
+                    prefix = f'{i:4f}_{j:4f}'
+                    writeConvergedXyz(GEOM, Name=f'converged_cp_{prefix}.xyz', E1=Efinal1, E2=Efinal2)
+                    copyConvergedOutputs(conv_step, PROG, prefix=prefix, copy_gbw=False)
                     CONSTRAINTS.pop(-1)
                 CONSTRAINTS.pop(-1)
 
 
 
-main()
+if __name__ == '__main__':
+    main()

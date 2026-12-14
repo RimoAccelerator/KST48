@@ -4,14 +4,16 @@ mem = 8GB # memory to be used. change this into the maxcore value if you want to
 method = wb97xd def2sv # your keywords line. It will be presented in the job files. Don't write guess=mix or stable=opt; they will be added automatically.
 td1 =  # keywords for TD-DFT of state A (only for Gaussian; please write it in the tail part for ORCA)
 td2 = # keywords for TD-DFT of state B (only for Gaussian; please write it in the tail part for ORCA)
+kwd1 = # extra xTB options for state A, e.g. --gbsa h2o (do not add --chrg or --uhf)
+kwd2 = # extra xTB options for state B
 mp2 = false #set true for MP2 or doubly hybrid calculation in Gaussian
 charge = 0
 mult1 = 1 # multiplicity of state A
 mult2 = 3 # multiplicity of state B
-mode = stable #normal; stable; read; inter_read; noread
+mode = stable #normal; stable; read; inter_read; noread (xTB always runs in normal mode)
 
 #New feature since 2023Oct: atom fixation. Numbers start from 1. Atom 2 is contained in the notation 1-2.
-#fixedAtoms = 3, 1-2 
+#fixedAtoms = 3, 1-2
 
 #This subset is optional. It controls the convergence threshols, and the details of the GDIIS algorithm. Shown here are the default values.
 dE_thresh = 0.000050
@@ -22,6 +24,21 @@ rms_g_thresh = 0.0005
 max_steps = 100
 max_step_size = 0.1
 reduced_factor = 0.5 # the gdiis stepsize will be reduced by this factor when rms_gradient is close to converge
+
+# Optimizer options. The default hybrid (PSB + GDIIS) is usually the safest. The following settings are default and usually optimal
+opt_method = hybrid            # hybrid (default), pure (BFGS only), gdiis (GDIIS only)
+initial_hessian_scale = 1.0    # initial Hessian B0 = scale * I
+hybrid_pre_updater = psb       # psb (default) or bfgs for the hybrid pre-steps
+hybrid_pre_step_scale = 1.0    # step scaling for the hybrid pre-steps
+bfgs_step_scale = 1.0          # extra step scaling for pure BFGS
+
+# Excited-state tracking for TD-DFT (optional)
+# For track_td, td1/td2 must contain nstates=N (and root=k); ORCA tails need nroots and iroot.
+track_td = false               # true to enable root tracking
+td_track_mode = coefficient    # coefficient (default) or nto
+multiwfn_comm =                # Multiwfn path, required for nto mode
+formchk_comm = formchk         # formchk path, required for Gaussian nto mode
+orca2mkl_comm = orca_2mkl      # orca_2mkl path, required for ORCA nto mode
 
 # This subset controls which program you are using, and how to call them
 program = bagel  #gaussian, orca, xtb, bagel

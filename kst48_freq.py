@@ -1058,7 +1058,10 @@ def compute_thermo(result, temperature=298.15, pressure=ATM_PA):
     # Translation
     volume = kT / pressure
     q_trans = (2.0 * math.pi * total_mass_kg * kT / H_J_S ** 2) ** 1.5 * volume
-    s_trans = R_J_MOL_K * (math.log(q_trans / NA) + 2.5)
+    # volume = kT / pressure is the volume per particle, so q_trans already
+    # contains the 1/N_A factor of the Sackur-Tetrode formula.  Do not divide
+    # by N_A again here.
+    s_trans = R_J_MOL_K * (math.log(q_trans) + 2.5)
     u_trans = 1.5 * R_J_MOL_K * T
     cv_trans = 1.5 * R_J_MOL_K
 

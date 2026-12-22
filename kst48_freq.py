@@ -321,6 +321,10 @@ def make_freq_inputs():
             print("Warning: a.chk and/or b.chk not found in the current directory.")
             print("         The generated jobs use guess=read; copy the converged "
                   "Gaussian checkpoints here before running them.")
+        print("After both frequency jobs finish, convert the frequency checkpoints:")
+        print("  formchk a.chk freq_A.fchk")
+        print("  formchk b.chk freq_B.fchk")
+        print("Pass freq_A.fchk and freq_B.fchk to mode 2 (not old a.fchk/b.fchk).")
     elif prog == "orca":
         for state, mult, gbw in (
                 ("A", cfg["mult1"], "a.gbw"),
@@ -382,6 +386,16 @@ def _read_fchk_scalar(lines, label):
     raise KeyError(f"field {label!r} not found")
 
 
+def _read_fchk_string(lines, label):
+    """Read a one-line character field (e.g. the Route line) from an fchk."""
+    for i, line in enumerate(lines):
+        if line.strip().startswith(label):
+            if i + 1 < len(lines):
+                return lines[i + 1].strip()
+            return ""
+    return ""
+
+
 def read_fchk(path):
     with open(path) as f:
         lines = f.read().splitlines()
@@ -418,9 +432,24 @@ def read_fchk(path):
             hessian[j, i] = packed[k]
             k += 1
     try:
+        scf_energy = _read_fchk_scalar(lines, "SCF Energy")
+    except KeyError:
+        scf_energy = None
+    try:
         energy = _read_fchk_scalar(lines, "Total Energy")
     except KeyError:
-        energy = 0.0
+        energy = scf_energy if scf_energy is not None else 0.0
+    if scf_energy is None:
+        scf_energy = energy
+    try:
+        charge = int(round(_read_fchk_scalar(lines, "Charge")))
+    except KeyError:
+        charge = None
+    try:
+        mult = int(round(_read_fchk_scalar(lines, "Multiplicity")))
+    except KeyError:
+        mult = None
+    route = _read_fchk_string(lines, "Route")
     return {
         "program": "gaussian",
         "path": path,
@@ -431,9 +460,10 @@ def read_fchk(path):
         "gradient": numpy.array(gradient),
         "hessian": hessian,
         "energy": energy,
-        "charge": None,
-        "mult": None,
-        "route": "",
+        "scf_energy": scf_energy,
+        "charge": charge,
+        "mult": mult,
+        "route": route,
         "version": "",
     }
 
@@ -514,21 +544,35 @@ def read_gaussian_log(path):
     if len(masses) != len(geom):
         masses = [mass_of(SYMBOL_BY_Z.get(z, "C")) for z in numbers]
 
-    energy = 0.0
+    scf_energy = None
+    td_energy = None
     for line in lines:
         m = re.search(r"E\(TD-HF/TD-DFT\)\s*=\s*(-?[0-9.]+)", line)
         if m:
-            energy = float(m.group(1))
+            td_energy = float(m.group(1))
         m = re.search(r"SCF Done:\s+E\([^)]+\)\s*=\s*(-?[0-9.]+)", line)
         if m:
-            energy = float(m.group(1))
+            scf_energy = float(m.group(1))
+    if td_energy is not None:
+        energy = td_energy
+    elif scf_energy is not None:
+        energy = scf_energy
+    else:
+        energy = 0.0
+    if scf_energy is None:
+        scf_energy = energy
 
     route = ""
+    charge = None
+    mult = None
     for line in lines:
         s = line.strip()
-        if s.startswith("#") and len(s) > 1:
+        if not route and s.startswith("#") and len(s) > 1:
             route = s
-            break
+        m = re.search(r"Charge\s*=\s*(-?\d+)\s+Multiplicity\s*=\s*(\d+)", line)
+        if m:
+            charge = int(m.group(1))
+            mult = int(m.group(2))
 
     return {
         "program": "gaussian",
@@ -540,8 +584,9 @@ def read_gaussian_log(path):
         "gradient": numpy.array(gradient if gradient is not None else []),
         "hessian": hessian,
         "energy": energy,
-        "charge": None,
-        "mult": None,
+        "scf_energy": scf_energy,
+        "charge": charge,
+        "mult": mult,
         "route": route,
         "version": "",
     }
@@ -740,6 +785,7 @@ def parse_orca_out(path):
         "gradient": numpy.array(gradient),
         "hessian": None,
         "energy": energy,
+        "scf_energy": energy,
         "charge": charge,
         "mult": mult,
         "route": route,
@@ -792,22 +838,111 @@ def parse_orca_hess(path):
     return hessian, masses, elements
 
 
-def load_frequency_data(path):
+def _norm_route(route):
+    s = (route or "").strip().lower()
+    s = re.sub(r"^#p?\s*", "", s)
+    return re.sub(r"\s+", " ", s)
+
+
+def _routes_compatible(r1, r2):
+    # An fchk Route field can be truncated after ~50 characters, so compare
+    # the common prefix rather than requiring identical strings.
+    a = _norm_route(r1)
+    b = _norm_route(r2)
+    if not a or not b:
+        return True
+    return a.startswith(b) or b.startswith(a)
+
+
+def _compare_fchk_and_log(fchk, log):
+    issues = []
+    if (len(fchk["elements"]) != len(log["elements"]) or
+            any(a.upper() != b.upper()
+                for a, b in zip(fchk["elements"], log["elements"]))):
+        issues.append("different atoms")
+        return issues
+    geom_f = numpy.asarray(fchk["geom"], dtype=float)
+    geom_l = numpy.asarray(log["geom"], dtype=float)
+    if geom_f.shape != geom_l.shape:
+        issues.append("different geometry dimensions")
+    else:
+        rmsd = math.sqrt(float(numpy.mean(numpy.sum(
+            (geom_f - geom_l) ** 2, axis=1))))
+        if rmsd > 0.02:
+            issues.append(f"geometry RMSD {rmsd:.4f} Angstrom")
+    e_f = fchk.get("energy", 0.0)
+    e_l = log.get("energy", 0.0)
+    if e_f and e_l and abs(e_f - e_l) > 2e-5:
+        issues.append(f"electronic energy fchk {e_f:.10f} vs log {e_l:.10f}")
+    s_f = fchk.get("scf_energy")
+    s_l = log.get("scf_energy")
+    if s_f is not None and s_l is not None and abs(s_f - s_l) > 2e-5:
+        issues.append(f"SCF energy fchk {s_f:.10f} vs log {s_l:.10f}")
+    if not _routes_compatible(fchk.get("route", ""), log.get("route", "")):
+        issues.append(f"route fchk {fchk.get('route', '')!r} vs "
+                      f"log {log.get('route', '')!r}")
+    return issues
+
+
+def _gaussian_log_candidates(path, role=None):
+    base = os.path.abspath(path)
+    dirn = os.path.dirname(base)
+    stem = os.path.splitext(os.path.basename(base))[0]
+    names = []
+    for ext in (".log", ".out"):
+        names.append(stem + ext)
+    if role:
+        r = str(role).upper()
+        for ext in (".log", ".out"):
+            names.append(f"freq_{r}{ext}")
+    result = []
+    for name in names:
+        cand = os.path.join(dirn, name)
+        if os.path.exists(cand) and cand not in result:
+            result.append(cand)
+    return result
+
+
+def load_frequency_data(path, role=None):
     low = path.lower()
     if low.endswith(".fchk"):
         data = read_fchk(path)
-        # Companion Gaussian log gives the correct TD-DFT energy and route.
-        stem = os.path.splitext(path)[0]
-        for ext in (".log", ".out"):
-            if os.path.exists(stem + ext):
-                try:
-                    logdata = read_gaussian_log(stem + ext)
-                    if logdata["energy"]:
-                        data["energy"] = logdata["energy"]
-                    data["route"] = logdata["route"]
-                    break
-                except Exception:
-                    pass
+        # Companion Gaussian log gives the exact TD-DFT energy, SCF energy,
+        # route and charge/multiplicity.  Also look for the conventional
+        # freq_A.log/freq_B.log names when the fchk was called a.fchk/b.fchk.
+        mismatch = None
+        matched = False
+        for cand in _gaussian_log_candidates(path, role):
+            try:
+                logdata = read_gaussian_log(cand)
+            except Exception:
+                continue
+            issues = _compare_fchk_and_log(data, logdata)
+            if issues:
+                if mismatch is None:
+                    mismatch = (cand, issues)
+                continue
+            if logdata["energy"]:
+                data["energy"] = logdata["energy"]
+            if logdata.get("scf_energy") is not None:
+                data["scf_energy"] = logdata["scf_energy"]
+            if logdata["route"]:
+                data["route"] = logdata["route"]
+            if data.get("charge") is None and logdata.get("charge") is not None:
+                data["charge"] = logdata["charge"]
+            if data.get("mult") is None and logdata.get("mult") is not None:
+                data["mult"] = logdata["mult"]
+            matched = True
+            break
+        if not matched and mismatch is not None:
+            cand, issues = mismatch
+            raise ValueError(
+                f"{path} does not match the companion Gaussian log {cand}: "
+                + "; ".join(issues)
+                + ".  The fchk is probably from a different calculation.  "
+                  "Generate it from the checkpoint written by the frequency "
+                  "job (e.g. formchk a.chk freq_A.fchk) and pass "
+                  "freq_A.fchk/freq_B.fchk to mode 2.")
         return data
     if low.endswith(".hess"):
         out_path = os.path.splitext(path)[0] + ".out"
@@ -1006,6 +1141,7 @@ def build_effective_hessian(dataA, dataB):
         "red_masses": red_masses,
         "frc_consts": frc_consts,
         "energy": dataA["energy"],
+        "scf_energy": dataA.get("scf_energy", dataA["energy"]),
         "charge": dataA["charge"] if dataA["charge"] is not None else 0,
         "mult": dataA["mult"] if dataA["mult"] is not None else 1,
         "route": dataA["route"],
@@ -1248,10 +1384,12 @@ def write_gaussian_output(path, result):
         lines.append(f" {i:6d}{z:11d}{0:12d}{xyz[0]:16.6f}{xyz[1]:12.6f}{xyz[2]:12.6f}")
     lines.append(" ---------------------------------------------------------------------")
     lines.append("")
-    # A generic SCF energy line keeps every parser happy.  The number is the
-    # electronic energy of state A (at a converged MECP E_A ~ E_B).
+    # SCF Done is the ground-state SCF energy, while the thermochemistry uses
+    # the target-state electronic energy (E(TD-HF/TD-DFT) for a TD-DFT job),
+    # matching Gaussian's own frequency output.
     scf_label = "UKS" if result["mult"] > 1 else "RKS"
-    lines.append(f" SCF Done:  E({scf_label}) =  {result['energy']:.10f}     A.U. after    1 cycles")
+    scf_energy = result.get("scf_energy", result["energy"])
+    lines.append(f" SCF Done:  E({scf_label}) =  {scf_energy:.10f}     A.U. after    1 cycles")
     if "td" in route.lower():
         lines.append(f" Total Energy, E(TD-HF/TD-DFT) =  {result['energy']:.10f}")
     lines.append("")
@@ -1408,8 +1546,8 @@ def post_process():
     if not pathA or not pathB:
         raise ValueError("two frequency files are required")
     try:
-        dataA = load_frequency_data(pathA)
-        dataB = load_frequency_data(pathB)
+        dataA = load_frequency_data(pathA, role="A")
+        dataB = load_frequency_data(pathB, role="B")
     except Exception as exc:
         print(f"\nError while reading the frequency files: {exc}")
         return

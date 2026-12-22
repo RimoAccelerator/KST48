@@ -287,8 +287,12 @@ formchk a.chk freq_A.fchk
 formchk b.chk freq_B.fchk
 ```
 
-Then give `freq_A.fchk` and `freq_B.fchk` to mode 2. For ORCA, give the two
-`.out` files; the corresponding `.hess` files must be in the same directory.
+Then give `freq_A.fchk` and `freq_B.fchk` to mode 2. Do not pass an old
+`a.fchk`/`b.fchk` left from another calculation. For each `.fchk`, mode 2
+checks against the companion Gaussian log (`freq_A.log`/`freq_B.log` or the
+same-stem `.log`) for geometry, energy and route consistency, and reports an
+error if they do not match. For ORCA, give the two `.out` files; the
+corresponding `.hess` files must be in the same directory.
 
 # Tutorial
 Several tutorials are collected in [KST48 Tutorial.pdf](https://github.com/RimoAccelerator/KST48/blob/main/KST48%20Tutorial.pdf) and [Tutorial Fix_DE Method.pdf](https://github.com/RimoAccelerator/KST48/blob/main/Tutorial%20Fix_DE%20Method.pdf). A bilingual index of the example inputs is in [Tutorials](Tutorials/README.md). Some typical applications are included:
@@ -580,7 +584,7 @@ formchk a.chk freq_A.fchk
 formchk b.chk freq_B.fchk
 ```
 
-再把 `freq_A.fchk` 和 `freq_B.fchk` 交给模式 2。ORCA 则给出两个 `.out` 文件；对应的 `.hess` 必须放在同一目录下。
+再把 `freq_A.fchk` 和 `freq_B.fchk` 交给模式 2。不要传入其他计算遗留的旧 `a.fchk`/`b.fchk`。模式 2 会把每个 `.fchk` 与对应的 Gaussian 日志（`freq_A.log`/`freq_B.log` 或同名 `.log`）比较几何、能量和 route，若不一致会报错。ORCA 则给出两个 `.out` 文件；对应的 `.hess` 必须放在同一目录下。
 
 # 教程
 
